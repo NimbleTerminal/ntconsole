@@ -244,3 +244,18 @@ func TestUnknownCommandMessageIsShared(t *testing.T) {
 		t.Fatalf("dispatch %v, help %v: want identical errors", d, h)
 	}
 }
+
+// A free-text command gets what was typed: an apostrophe is not a quote.
+func TestDispatchRawArgs(t *testing.T) {
+	r := NewRegistry()
+	var got Invocation
+	run := func(_ *Ctx, inv Invocation) error { got = inv; return nil }
+	_ = r.Register(Command{Name: "say", RawArgs: true, Run: run})
+	if err := r.Dispatch(&Ctx{}, `say don't  "panic" \o/`); err != nil {
+		t.Fatal(err)
+	}
+	want := Invocation{Name: "say", Raw: `say don't  "panic" \o/`, ArgLine: `don't  "panic" \o/`, Args: []string{"don't", `"panic"`, `\o/`}}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("got %+v, want %+v", got, want)
+	}
+}

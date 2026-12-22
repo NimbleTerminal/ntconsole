@@ -239,11 +239,13 @@ func TestEditorLine(t *testing.T) {
 func TestEditorPasteAndLimit(t *testing.T) {
 	e := NewEditor()
 	e.Update(Key{Paste: true, Text: "a\nb"})
-	if e.Value() != "ab" {
+	if e.Value() != "a b" {
 		t.Fatalf("paste: %q", e.Value())
 	}
-	e.Update(Key{Paste: true, Text: "x\r\ny"})
-	if e.Value() != "abxy" {
+	// A run of line breaks is one space, and those at the ends are dropped:
+	// a line copied whole pastes without a trailing space.
+	e.Update(Key{Paste: true, Text: "\nx\r\n\r\ny\n"})
+	if e.Value() != "a bx y" {
 		t.Fatalf("paste crlf: %q", e.Value())
 	}
 

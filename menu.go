@@ -145,13 +145,19 @@ func argTitle(c *Command) Line {
 }
 
 // defaultHighlight is where the argument popup's highlight starts: on the
-// first candidate that is not an Example, and nowhere (hidden, with
-// Selected 0) when there is none or when nothing is typed for the word yet,
-// so enter runs the line as typed: "/volume " must report, not turn the
-// volume off.
+// candidate that is the word already typed in full, so that enter runs it
+// rather than replace it with a longer one; else on the first candidate that
+// is not an Example, and nowhere (hidden, with Selected 0) when there is none
+// or when nothing is typed for the word yet, so enter runs the line as typed:
+// "/volume " must report, not turn the volume off.
 func defaultHighlight(cands []Candidate, partial string) (sel int, hidden bool) {
 	if partial == "" {
 		return 0, len(cands) > 0
+	}
+	for i, c := range cands {
+		if c.Text == partial {
+			return i, false
+		}
 	}
 	for i, c := range cands {
 		if !c.Example {

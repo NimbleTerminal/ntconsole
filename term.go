@@ -381,8 +381,9 @@ func listRegion(s Screen, w, spare int) (title []cell, rows []Line) {
 // is drawn, padded to the full width, above the list rows, and the popup may
 // be twelve rows rather than six. It is the cell renderers' layout: RenderTerm
 // (terminal) and tinyconsole (TinyBubbles) both draw these rows. Wrapping and
-// the prompt's scroll are renderer work and happen here, never in the Model
-// or its Screen.
+// the prompt's scroll are renderer work and happen here, never in the Model's
+// text or its Screen; the Model calls this code to place the mouse and to
+// scroll by rows.
 func Layout(s Screen, w, h int) []Line {
 	out, _ := layoutRows(s, w, h)
 	return out
@@ -428,6 +429,9 @@ func layoutRows(s Screen, w, h int) (out []Line, rows []logRow) {
 	var tail []logRow // newest row first
 	for i := len(s.Log) - 1; i >= 0 && len(tail) < logRows; i-- {
 		wrapped := wrapMarked(cellsOf(s.Log[i]), s.logMark(i), w)
+		if n := s.lastRows; i == len(s.Log)-1 && n > 0 && n < len(wrapped) {
+			wrapped = wrapped[:n] // scrolled back to a row inside the line
+		}
 		for j := len(wrapped) - 1; j >= 0 && len(tail) < logRows; j-- {
 			tail = append(tail, logRow{line: i, cells: wrapped[j]})
 		}

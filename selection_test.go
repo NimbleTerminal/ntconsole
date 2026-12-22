@@ -477,3 +477,30 @@ func TestSelectionGoneEnds(t *testing.T) {
 		t.Error("a cleared selection lives on")
 	}
 }
+
+// ctrl+c with text selected copies it, and is not left to the host, which
+// takes a ctrl+c left to it as quit.
+func TestSelectionCtrlCCopies(t *testing.T) {
+	r := newSelRig(t, 20, 6, nil, "copy me")
+	mType(r.m, "typed")
+	x, y := r.at("copy", 0)
+	r.drag(x, y, x+3, y)
+	r.m.TakeCopy() // the release's own copy
+	if !mCtrl(r.m, 'c') {
+		t.Fatal("ctrl+c with a selection was left to the host")
+	}
+	if text, ok := r.m.TakeCopy(); !ok || text != "copy" {
+		t.Errorf("copied %q, %v", text, ok)
+	}
+	if r.m.HasSelection() || r.m.Editor.Value() != "typed" {
+		t.Errorf("selection %v, line %q: want it cleared and the line kept", r.m.HasSelection(), r.m.Editor.Value())
+	}
+	// With the selection gone ctrl+c is itself again: it clears the line,
+	// then is the host's.
+	if !mCtrl(r.m, 'c') || r.m.Editor.Value() != "" {
+		t.Errorf("second ctrl+c left %q", r.m.Editor.Value())
+	}
+	if mCtrl(r.m, 'c') {
+		t.Error("ctrl+c on an empty line was not left to the host")
+	}
+}

@@ -597,3 +597,22 @@ func TestArgPopupEmptyWordEnterRunsLine(t *testing.T) {
 		t.Errorf("down, enter = %q", got)
 	}
 }
+
+// A word typed in full is taken as typed, whatever is listed before it.
+func TestArgPopupExactWordBeatsLongerCandidate(t *testing.T) {
+	for _, example := range []bool{false, true} {
+		h := newHarness(t, Options{Slash: true})
+		var got []string
+		_ = h.Registry.Register(Command{
+			Name: "net",
+			Complete: func([]string, string) []Candidate {
+				return []Candidate{{Text: "offline"}, {Text: "off", Example: example}}
+			},
+			Run: func(_ *Ctx, inv Invocation) error { got = inv.Args; return nil },
+		})
+		mSubmit(h.Model, "/net off")
+		if len(got) != 1 || got[0] != "off" {
+			t.Errorf("example=%v: ran with %q, line %q", example, got, h.Editor.Value())
+		}
+	}
+}

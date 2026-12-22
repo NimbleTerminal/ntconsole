@@ -94,6 +94,9 @@ func main() {
 	// The mouse selection: drag over the log, then take the copy.
 	m.Log.Add(ntconsole.KindOutput, "select me")
 	f := &ntconsole.Frame{Title: "console"}
+	m.SetSize(40, 8, f)
+	m.Update(ntconsole.Key{Code: ntconsole.KeyPgUp})
+	m.Update(ntconsole.Key{Code: ntconsole.KeyEnd, Mod: ntconsole.ModCtrl})
 	for _, ev := range []ntconsole.Mouse{{Action: ntconsole.MousePress, X: 1, Y: 5}, {Action: ntconsole.MouseDrag, X: 30, Y: 5}, {Action: ntconsole.MouseRelease, X: 30, Y: 5}} {
 		m.Mouse(ev, m.Screen(), 40, 8, f)
 	}

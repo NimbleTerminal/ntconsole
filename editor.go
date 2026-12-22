@@ -69,12 +69,13 @@ func NewEditor() *Editor {
 	return &Editor{KeyMap: DefaultEditorKeyMap()}
 }
 
-// Update applies one key. A paste inserts its text with newlines removed.
+// Update applies one key. A paste inserts its text as one line: each run of
+// line breaks becomes a space, and those at its ends are dropped.
 // Keys the editor does not bind return EventDeclined.
 func (e *Editor) Update(k Key) Event {
 	if k.Paste {
 		e.last = actOther
-		e.insert(splitGraphemes(stripNewlines(k.Text)))
+		e.insert(splitGraphemes(oneLine(k.Text)))
 		return Event{}
 	}
 	km := &e.KeyMap
@@ -138,7 +139,7 @@ func (e *Editor) Update(k Key) Event {
 			return Event{Kind: EventDeclined}
 		}
 		e.last = actOther
-		e.insert(splitGraphemes(stripNewlines(s)))
+		e.insert(splitGraphemes(oneLine(s)))
 	}
 	return Event{}
 }
@@ -160,11 +161,11 @@ func printable(k Key) string {
 // Value returns the line's text.
 func (e *Editor) Value() string { return strings.Join(e.text, "") }
 
-// SetValue replaces the line, truncated to CharLimit and stripped of
-// newlines, and puts the cursor at the end.
+// SetValue replaces the line, made one line as a paste is and truncated to
+// CharLimit, and puts the cursor at the end.
 func (e *Editor) SetValue(s string) {
 	e.last = actOther
-	e.text = splitGraphemes(stripNewlines(s))
+	e.text = splitGraphemes(oneLine(s))
 	if e.CharLimit > 0 && len(e.text) > e.CharLimit {
 		e.text = e.text[:e.CharLimit]
 	}
@@ -325,12 +326,13 @@ func (e *Editor) yankPop() {
 	e.yankLen = len(e.text) - before
 }
 
-// stripNewlines removes carriage returns and line feeds.
-func stripNewlines(s string) string {
+// oneLine replaces each run of line breaks in s with one space, and drops
+// those at its ends.
+func oneLine(s string) string {
 	if !strings.ContainsAny(s, "\r\n") {
 		return s
 	}
-	return strings.NewReplacer("\r", "", "\n", "").Replace(s)
+	return strings.Join(strings.FieldsFunc(s, func(r rune) bool { return r == '\r' || r == '\n' }), " ")
 }
 
 // splitGraphemes splits s into grapheme clusters.

@@ -4,6 +4,7 @@ package ntconsole
 
 import (
 	"reflect"
+	"strings"
 	"testing"
 )
 
@@ -80,9 +81,10 @@ func TestRegistryCompleteArgs(t *testing.T) {
 	if start != 3 || !reflect.DeepEqual(texts(cands), []string{"nightly", "standard"}) {
 		t.Errorf("LD : %d %q", start, texts(cands))
 	}
-	// Earlier arguments reach Complete, quoted ones unquoted.
+	// Earlier arguments reach Complete, quoted ones unquoted. What it gives
+	// back is quoted when it is not one word.
 	start, cands = r.Complete(`load "a b" `, 11)
-	if start != 11 || !reflect.DeepEqual(texts(cands), []string{"second-a b"}) {
+	if start != 11 || !reflect.DeepEqual(texts(cands), []string{`"second-a b"`}) {
 		t.Errorf("quoted: %d %q", start, texts(cands))
 	}
 	// A partial inside an open quote starts at the quote.
@@ -135,5 +137,45 @@ func TestCommonPrefix(t *testing.T) {
 		if got := CommonPrefix(tc.in); got != tc.want {
 			t.Errorf("CommonPrefix(%q) = %q, want %q", texts(tc.in), got, tc.want)
 		}
+	}
+}
+
+// A candidate that is not one word as typed is inserted quoted, so that the
+// command gets it as one argument.
+func TestRegistryCompleteQuotes(t *testing.T) {
+	r := NewRegistry()
+	places := []Candidate{{Text: "New Folder"}, {Text: "O'Brien"}, {Text: `6" pipe`}, {Text: "Newsletter"}, {Text: `"Old Files"`}}
+	complete := func([]string, string) []Candidate { return places }
+	run := func(*Ctx, Invocation) error { return nil }
+	_ = r.Register(Command{Name: "go", Complete: complete, Run: run})
+	_ = r.Register(Command{Name: "say", RawArgs: true, Complete: complete, Run: run})
+	for _, tc := range []struct {
+		line string
+		want []string
+	}{
+		{"go New", []string{`"New Folder"`, "Newsletter"}},
+		{`go "New`, []string{`"New Folder"`}},
+		{`go "new f`, []string{`"New Folder"`}},
+		{"go O'B", []string{`"O'Brien"`}},
+		{"go 6", []string{`"6\" pipe"`}},
+		{`go "Old`, []string{`"Old Files"`}}, // the command quoted it itself
+		{"say New", []string{"New Folder", "Newsletter"}},
+		{"say don't go to New", []string{"New Folder", "Newsletter"}},
+	} {
+		start, cands := r.Complete(tc.line, len(tc.line))
+		if !reflect.DeepEqual(texts(cands), tc.want) {
+			t.Errorf("%q: got %q, want %q", tc.line, texts(cands), tc.want)
+			continue
+		}
+		if strings.HasPrefix(tc.line, "say") {
+			continue
+		}
+		args, err := Split(tc.line[:start] + cands[0].Text)
+		if err != nil || len(args) != 2 {
+			t.Errorf("%q: inserting %q gives %q, %v", tc.line, cands[0].Text, args, err)
+		}
+	}
+	if _, cands := r.Complete("go New", 6); cands[0].Display != "New Folder" {
+		t.Errorf("display = %q, want it without quotes", cands[0].Display)
 	}
 }

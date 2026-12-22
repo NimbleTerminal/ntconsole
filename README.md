@@ -45,14 +45,14 @@ func (a *app) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	switch msg := msg.(type) {
 	case tea.WindowSizeMsg:
 		a.width, a.height = msg.Width, msg.Height
-		a.con.PageSize = max(1, msg.Height-3)
+		a.con.SetSize(a.width, a.height, nil) // so it scrolls by the rows drawn
 	case teaconsole.ChangedMsg:
 		return a, teaconsole.Wait(a.con.Log) // re-arm
 	case tea.PasteMsg:
 		a.con.Update(teaconsole.PasteFrom(msg))
 	case tea.KeyPressMsg:
 		if !a.con.Update(teaconsole.KeyFrom(msg)) && msg.String() == "ctrl+c" {
-			return a, tea.Quit // ctrl+c on an empty line
+			return a, tea.Quit // ctrl+c on an empty line, nothing selected
 		}
 	case tea.MouseMsg:
 		if ev, ok := teaconsole.MouseFrom(msg, 0, 0); ok {
@@ -95,7 +95,8 @@ func main() {
 ```
 
 `Model.Update` returns false for keys the host should handle: ones listed in
-`Options.Reserved`, keys the editor does not bind, and ctrl+c on an empty line.
+`Options.Reserved`, keys the editor does not bind, and ctrl+c on an empty line
+with no text selected.
 `teaconsole.Wait` wakes the program when something writes to the log from
 another goroutine; re-arm it after every `ChangedMsg`.
 
@@ -113,6 +114,11 @@ configure them.
 
 - `Update(Key) bool` applies one key. Hosts translate their own events into
   `ntconsole.Key` (`teaconsole.KeyFrom` and `PasteFrom` do it for Bubble Tea).
+- `SetSize(w, h, frame)` tells the model the size it is drawn at, so that the
+  scrolling keys move the log by the rows on screen: a line that wraps onto more
+  rows than fit can be read whole, pgup and pgdown skip nothing, and the oldest
+  page stays a full one. Call it when the size changes. Without it those keys move
+  by entries, and pgup and pgdown by `Model.PageSize` of them.
 - `Screen() Screen` returns what to draw, as semantic lines and a cursor offset,
   with no wrapping and no colors.
 - `Ctx() *Ctx` is the context commands run with. `Out` and `Err` write to the
@@ -132,6 +138,12 @@ With `Options.Slash` on, a line starting with `/` is a command (`/load
 standard`) and any other line goes to `OnText` as prompt text. With it off,
 every line is dispatched. `Registry.Dispatch` itself always takes a line without
 the slash. `help` and `clear` are built in.
+
+A command's arguments are split as a shell splits them, by `Split`: quotes and
+backslashes group and escape. A command that takes free text (`/say don't
+panic`) sets `Command.RawArgs`, and gets the text as typed in
+`Invocation.ArgLine`. A `Complete` func gives values plainly: one with a space or
+a quote in it, such as `New Folder`, is inserted in quotes, so it is one argument.
 
 With Slash on the model also runs a command menu: while the line is a lone
 command word (it starts with `/` and has no space) and the menu has not been
@@ -155,7 +167,9 @@ one muted row: `(no arguments — enter runs it)` for a command with no
 `Complete` whose `Usage` is only its name, else the first line of its `Help`,
 or `(type a value)`. A `Candidate` with `Example` set is drawn muted and never
 highlighted by default (enter then runs the line as typed; tab takes the first
-candidate; up/down moves onto an example, after which enter inserts it). The
+candidate; up/down moves onto an example, after which enter inserts it). A
+candidate that is the word already typed in full is highlighted before any
+other, so enter never swaps a word for a longer one listed first. The
 highlight is also hidden while nothing is typed for the word, so enter on
 `/name ` runs the line (a status query never changes state by accident); tab
 and the first up or down bring the candidates in. With no candidates up and
@@ -180,19 +194,20 @@ hosts without Slash.
 | ctrl+u, ctrl+k | kill to start or end of line |
 | ctrl+y, alt+y | yank, then cycle the kill ring |
 | enter | submit |
-| ctrl+c | clear the line; on an empty line it is left to the host |
-| up, down | history, keeping the line being typed; with text typed, only the entries that start with it (case-sensitive), newest first |
+| ctrl+c | with text selected, copy it and clear the selection; else clear the line; on an empty line it is left to the host |
+| up, down | history, keeping the line being typed; with text typed, only the entries that start with it (case-sensitive), newest first; a recalled line that is edited or cleared starts a new walk |
 | ctrl+r | reverse search: type a query, ctrl+r for the next match, enter to take it, esc to cancel |
 | up, down, enter or tab, esc | in the slash menu: move (wrapping), complete the line to `/name ` (enter runs a word that already names a command), close it (esc keeps it closed until the `/` word is abandoned); with no match enter submits the line and tab closes the menu. Other keys edit the line and refilter, and a space after a command opens its argument popup |
 | up, down, enter or tab, esc | in the argument popup: move (wrapping), insert the highlighted candidate and a space (nothing is highlighted for an empty word or only examples: then enter submits and tab takes the first; enter also submits when the candidate is the word already typed, or there are no candidates, when tab does nothing and up/down walk the history), close it until the command word changes. Other keys edit the line and refilter |
 | tab | complete: one match is inserted with a space; several insert their common prefix, and a second tab opens the list |
 | up, down, tab or enter, esc | in the completion list: move, accept, close |
-| pgup, pgdown | scroll the log by `Model.PageSize` entries |
-| shift+up, shift+down | scroll the log by one entry |
-| ctrl+home, ctrl+end | oldest entry; back to following new output |
+| pgup, pgdown | scroll the log by a page |
+| shift+up, shift+down | scroll the log by one row |
+| ctrl+home, ctrl+end | oldest page; back to following new output (entering a line does that too) |
 | esc | with text selected, clear the selection (before anything else esc does) |
 
-The editor's bindings are an `EditorKeyMap` and can be changed.
+The editor's bindings are an `EditorKeyMap` and can be changed. A paste goes in as
+one line, each run of line breaks in it a space.
 
 ## Selection and copy
 
@@ -209,11 +224,11 @@ x0, y0)` converts Bubble Tea mouse messages for a console at `(x0, y0)`.
 - A press on the log and a drag select from cell to cell; a second press on
   the same cell within half a second selects a word (letters, digits and
   `_-.:/@~+#%`, or a run of spaces; any other character alone), a third the
-  whole line. Dragging above or below the log scrolls it an entry per event;
+  whole line. Dragging above or below the log scrolls it a row per event;
   `DragPastEdge()` tells a host to resend the last drag on a timer while the
   pointer rests there.
   A press on the prompt or the frame clears the selection. The wheel scrolls
-  the log three entries.
+  the log three rows.
 - The selection is anchored in the log's logical lines (a line's id, given
   when the line begins, a writer's unterminated line at its first byte, and
   kept when its newline lands, and a byte offset into its text), not screen
@@ -353,6 +368,7 @@ on what is where.
 | `history.go`, `store_*.go` | history and its stores |
 | `command.go`, `invocation.go`, `complete.go` | registry, argument parsing, completion |
 | `list.go`, `menu.go`, `log.go` | completion list, slash menu, scrollback |
+| `scroll.go` | scrolling by the rows drawn |
 | `selection.go` | mouse selection, copy requests |
 | `model.go`, `term.go`, `frame.go` | the model, `Screen`, `Layout`, `RenderTerm`, `Frame` |
 | `teaconsole/` | Bubble Tea adapter |

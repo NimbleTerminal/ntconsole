@@ -487,7 +487,7 @@ func TestModelClearCommand(t *testing.T) {
 func TestModelPasteAndPlaceholder(t *testing.T) {
 	h := newHarness(t, Options{})
 	h.Update(Key{Paste: true, Text: "load\nx"})
-	if got := h.Editor.Value(); got != "loadx" {
+	if got := h.Editor.Value(); got != "load x" {
 		t.Errorf("paste = %q", got)
 	}
 	mCtrl(h.Model, 'r')
@@ -901,4 +901,53 @@ func TestLogMarkWraps(t *testing.T) {
 	if text, ok := m.Selection(); !ok || text != "bbbb cccc dddd" {
 		t.Errorf("selection %q %v", text, ok)
 	}
+}
+
+// Clearing or editing a recalled line leaves the walk: up starts again from
+// the newest entry, and the edited line is the draft that down brings back.
+func TestModelHistoryAfterClearAndEdit(t *testing.T) {
+	start := func() *modelHarness {
+		h := newHarness(t, Options{})
+		for _, s := range []string{"one", "two", "three", "three more"} {
+			_ = h.History.Add(s)
+		}
+		return h
+	}
+	want := func(h *modelHarness, what, line string) {
+		t.Helper()
+		if got := h.Editor.Value(); got != line {
+			t.Errorf("%s: %q, want %q", what, got, line)
+		}
+	}
+	h := start()
+	mPress(h.Model, KeyUp, 0)
+	mPress(h.Model, KeyUp, 0)
+	want(h, "up up", "three")
+	mCtrl(h.Model, 'c')
+	mPress(h.Model, KeyDown, 0)
+	want(h, "down after ctrl+c", "")
+	mPress(h.Model, KeyUp, 0)
+	want(h, "up after ctrl+c", "three more")
+
+	h = start()
+	mPress(h.Model, KeyUp, 0)
+	mPress(h.Model, KeyUp, 0)
+	mPress(h.Model, KeyUp, 0)
+	want(h, "up up up", "two")
+	mType(h.Model, " EDITED")
+	mPress(h.Model, KeyDown, 0)
+	want(h, "down after an edit", "two EDITED")
+	mPress(h.Model, KeyUp, 0)
+	want(h, "up after an edit no entry starts with", "two EDITED")
+
+	h = start()
+	for range 3 {
+		mPress(h.Model, KeyUp, 0)
+	}
+	mCtrl(h.Model, 'u')
+	mType(h.Model, "thr")
+	mPress(h.Model, KeyUp, 0)
+	want(h, "up walks by the edited line", "three more")
+	mPress(h.Model, KeyDown, 0)
+	want(h, "down restores the edited line", "thr")
 }

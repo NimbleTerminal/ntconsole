@@ -21,9 +21,13 @@ type Completer interface {
 // sorted. On later words it calls the command's Complete with the arguments
 // before the word (unquoted, as in [Split]) and the word as typed, quotes
 // included, and keeps the candidates whose Text matches the word as a
-// case-insensitive prefix, in the command's order. A word inside an open
-// quote starts at its opening quote. An unknown command, a command without
-// Complete, and an unparseable earlier argument all yield no candidates.
+// case-insensitive prefix, in the command's order. A Text that Split would
+// not take as one word, such as one with a space, is returned quoted (its
+// Display stays plain), and matches with or without the quote typed. A word
+// inside an open quote starts at its opening quote. The words of a RawArgs
+// command are split at whitespace alone, and its candidates never quoted. An
+// unknown command, a command without Complete, and an unparseable earlier
+// argument all yield no candidates.
 func (r *Registry) Complete(line string, cursor int) (int, []Candidate) {
 	if cursor < 0 {
 		cursor = 0
@@ -36,27 +40,49 @@ func (r *Registry) Complete(line string, cursor int) (int, []Candidate) {
 	}
 	before := line[:cursor]
 	start := wordStart(before)
+	word, argLine := cutCommand(before)
+	c, ok := r.Lookup(word)
+	if ok && c.RawArgs {
+		start = strings.LastIndexAny(before, blanks) + 1
+	}
 	partial := before[start:]
 
 	head := before[:start]
 	if strings.TrimSpace(head) == "" {
 		return start, r.completeNames(partial)
 	}
-	args, err := Split(head)
-	if err != nil || len(args) == 0 {
-		return start, nil
-	}
-	c, ok := r.Lookup(args[0])
 	if !ok || c.Complete == nil {
 		return start, nil
 	}
+	args, err := c.split(strings.TrimSuffix(argLine, partial))
+	if err != nil {
+		return start, nil
+	}
 	var cands []Candidate
-	for _, cand := range c.Complete(args[1:], partial) {
-		if hasPrefixFold(cand.Text, partial) {
+	for _, cand := range c.Complete(args, partial) {
+		plain := cand.Text
+		if !c.RawArgs {
+			cand = cand.quoted()
+		}
+		if hasPrefixFold(plain, partial) || hasPrefixFold(cand.Text, partial) {
 			cands = append(cands, cand)
 		}
 	}
 	return start, cands
+}
+
+// quoted is c with its Text in double quotes when [Split] would not take it
+// as one word, and its Display then the Text without them. A Text the command
+// has quoted itself is one word already, and stays as it is.
+func (c Candidate) quoted() Candidate {
+	if args, err := Split(c.Text); c.Text == "" || err == nil && len(args) == 1 {
+		return c
+	}
+	if c.Display == "" {
+		c.Display = c.Text
+	}
+	c.Text = `"` + strings.NewReplacer(`\`, `\\`, `"`, `\"`).Replace(c.Text) + `"`
+	return c
 }
 
 // completeNames returns the commands and aliases matching prefix, sorted.

@@ -57,9 +57,12 @@ type Model struct {
 	// slash). It may be nil.
 	OnText func(ctx *Ctx, text string)
 
-	// PageSize is how many entries pgup and pgdown scroll; the host sets it
-	// from its height. Zero means 10.
+	// PageSize is how many entries pgup and pgdown scroll while the Model
+	// does not know its size; zero means 10. A host that calls
+	// [Model.SetSize] has no use for it.
 	PageSize int
+
+	viewW, viewH int // the cells inside the frame, from SetSize; 0 until known
 
 	opts Options
 	ctx  *Ctx
@@ -73,6 +76,8 @@ type Model struct {
 	listOpen  bool
 	listStart int  // byte offset in the line where the completed word begins
 	tabArmed  bool // the previous key was a tab that offered nothing more
+
+	recalled string // the line the last up or down put in the editor
 
 	searching   bool
 	searchQuery string
@@ -146,13 +151,21 @@ func (m *Model) pageSize() int {
 
 // Update applies one key and reports whether the console used it. A false
 // result means the host should handle the key: a reserved shortcut, an
-// unbound key, or ctrl+c on an empty line.
+// unbound key, or ctrl+c on an empty line with no text selected.
 func (m *Model) Update(k Key) (handled bool) {
 	if _, ok := m.opts.Reserved.Match(k); ok {
 		return false
 	}
 	if !k.Paste && k.Mod == 0 && k.Code == KeyEsc && m.HasSelection() {
 		m.ClearSelection() // esc drops a selection before anything else
+		return true
+	}
+	if !k.Paste && k.Mod == ModCtrl && k.Code == 'c' && m.HasSelection() {
+		// Copy, as the key does elsewhere: left to the host it would quit.
+		if text, ok := m.Selection(); ok {
+			m.requestCopy(text)
+		}
+		m.ClearSelection()
 		return true
 	}
 	isTab := k.Mod == 0 && k.Code == KeyTab && !k.Paste
@@ -168,21 +181,13 @@ func (m *Model) Update(k Key) (handled bool) {
 	if m.listOpen && m.listKey(k) {
 		return true
 	}
-	if m.Log.Scroll(k, m.pageSize()) {
+	if m.scrollKeys(k) {
 		return true
 	}
 	if !k.Paste && k.Mod == 0 {
 		switch k.Code {
-		case KeyUp:
-			s, _ := m.History.Prev(m.Editor.Value())
-			m.Editor.SetValue(s)
-			m.syncMenu(false)
-			return true
-		case KeyDown:
-			if s, ok := m.History.Next(); ok {
-				m.Editor.SetValue(s)
-			}
-			m.syncMenu(false)
+		case KeyUp, KeyDown:
+			m.recall(k.Code == KeyUp)
 			return true
 		case KeyTab:
 			m.complete()
@@ -208,8 +213,26 @@ func (m *Model) Update(k Key) (handled bool) {
 	return true
 }
 
-// submit runs one entered line and clears the prompt for the next.
+// recall handles up and down: it walks the history. A line cleared or edited
+// since the last step has left the walk, and is a new draft.
+func (m *Model) recall(older bool) {
+	if m.Editor.Value() != m.recalled {
+		m.History.ResetNav()
+	}
+	if older {
+		s, _ := m.History.Prev(m.Editor.Value())
+		m.Editor.SetValue(s)
+	} else if s, ok := m.History.Next(); ok {
+		m.Editor.SetValue(s)
+	}
+	m.recalled = m.Editor.Value()
+	m.syncMenu(false)
+}
+
+// submit runs one entered line and clears the prompt for the next. A view
+// scrolled back returns to the newest entries, where the output goes.
 func (m *Model) submit(text string) {
+	m.Log.follow()
 	echo := text
 	if mark := strings.TrimSpace(m.remoteMark()); mark != "" {
 		echo = strings.ReplaceAll(echo, mark, "?")
@@ -363,7 +386,7 @@ func (m *Model) listKey(k Key) bool {
 func (m *Model) searchKey(k Key) bool {
 	switch {
 	case k.Paste:
-		m.searchQuery += stripNewlines(k.Text)
+		m.searchQuery += oneLine(k.Text)
 		m.searchFrom(len(m.History.Entries()))
 		return true
 	case k.Mod == ModCtrl && k.Code == 'r':
@@ -383,7 +406,7 @@ func (m *Model) searchKey(k Key) bool {
 		return true
 	}
 	if s := printable(k); s != "" {
-		m.searchQuery += stripNewlines(s)
+		m.searchQuery += oneLine(s)
 		m.searchFrom(len(m.History.Entries()))
 		return true
 	}
@@ -431,6 +454,7 @@ type Screen struct {
 
 	logIDs   []int // the log's id of each line of Log (see Log.textAt), for Model.Mouse
 	logMarks []int // the bytes at the start of each line of Log drawn on every wrapped row
+	lastRows int   // the rows of Log's last line to draw, for a view scrolled back into it; 0 for all
 }
 
 // logMark is the bytes at the start of s.Log[i] drawn again on each row it
@@ -442,18 +466,25 @@ func (s Screen) logMark(i int) int {
 	return 0
 }
 
-// Screen returns the console's current state for a renderer. In reverse
-// search the prompt is "(search) query: match".
-func (m *Model) Screen() Screen {
-	s := Screen{}
-	s.Log, s.Following, s.logIDs, s.logMarks = m.Log.view()
-	m.markSelection(&s)
+// popup sets the rows of the open completion list or slash popup in s.
+func (m *Model) popup(s *Screen) {
 	if m.listOpen {
 		s.List = m.List.Lines()
 	}
 	if m.menu.open && !m.searching {
 		s.ListTitle, s.List = m.menuLines()
 	}
+}
+
+// Screen returns the console's current state for a renderer. In reverse
+// search the prompt is "(search) query: match".
+func (m *Model) Screen() Screen {
+	s := Screen{}
+	m.popup(&s)
+	m.fitScroll(s)
+	v := m.Log.view()
+	s.Log, s.Following, s.logIDs, s.logMarks, s.lastRows = v.lines, v.following, v.ids, v.marks, v.lastRows
+	m.markSelection(&s)
 	if m.searching {
 		const label = "(search) "
 		s.Prompt = Line{{Text: label, Role: RolePrompt}}

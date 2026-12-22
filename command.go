@@ -59,6 +59,8 @@ func (c *Ctx) out() io.Writer {
 
 // Candidate is one completion choice. Text is what gets inserted, Display
 // is shown in the menu (Text when empty), and Note is an optional gloss.
+// A command gives a value with spaces or quotes in it plainly, as "New Folder":
+// [Registry.Complete] quotes it, so that it is one argument once inserted.
 // Example marks a sample of what the argument looks like rather than a word
 // the command takes: it is drawn muted, and the slash argument popup never
 // highlights it by default, so enter runs the line as typed instead of
@@ -77,6 +79,12 @@ type Command struct {
 	Help    string // long text, shown by "help NAME"
 	Group   string
 
+	// RawArgs marks a command that takes free text, such as "say TEXT":
+	// quotes and backslashes in its arguments are ordinary characters, so an
+	// apostrophe is not an open quote. Invocation.ArgLine is the text as
+	// typed and Invocation.Args its words.
+	RawArgs bool
+
 	// Disabled, when set, returns a non-empty reason while the command is
 	// unavailable.
 	Disabled func() string
@@ -86,6 +94,28 @@ type Command struct {
 	Complete func(args []string, partial string) []Candidate
 
 	Run func(ctx *Ctx, inv Invocation) error
+}
+
+// blanks are the characters that end a word.
+const blanks = " \t\r\n"
+
+// cutCommand cuts line after its first word, the command's, dropping the
+// blanks before it.
+func cutCommand(line string) (word, rest string) {
+	line = strings.TrimLeft(line, blanks)
+	if i := strings.IndexAny(line, blanks); i >= 0 {
+		return line[:i], line[i:]
+	}
+	return line, ""
+}
+
+// split breaks the text after the command word into arguments: by [Split],
+// or at whitespace alone for a RawArgs command.
+func (c *Command) split(argLine string) ([]string, error) {
+	if c.RawArgs {
+		return strings.Fields(argLine), nil
+	}
+	return Split(argLine)
 }
 
 // Registry is the command table.
@@ -169,17 +199,15 @@ func (r *Registry) Commands() []*Command {
 }
 
 // Dispatch runs one line, which carries no slash prefix. A blank line does
-// nothing. An unknown command, a disabled command, a bad quote and a
-// command's own error all come back as errors.
+// nothing. An unknown command, a disabled command, a bad quote (but for a
+// RawArgs command) and a command's own error all come back as errors.
 func (r *Registry) Dispatch(ctx *Ctx, line string) error {
 	raw := strings.TrimSpace(line)
 	if raw == "" {
 		return nil
 	}
-	word, argLine := raw, ""
-	if i := strings.IndexAny(raw, " \t\r\n"); i >= 0 {
-		word, argLine = raw[:i], strings.TrimSpace(raw[i:])
-	}
+	word, argLine := cutCommand(raw)
+	argLine = strings.TrimSpace(argLine)
 	c, ok := r.Lookup(word)
 	if !ok {
 		return unknownCommand(word)
@@ -189,7 +217,7 @@ func (r *Registry) Dispatch(ctx *Ctx, line string) error {
 			return errors.New(c.Name + " is unavailable: " + reason)
 		}
 	}
-	args, err := Split(argLine)
+	args, err := c.split(argLine)
 	if err != nil {
 		return err
 	}

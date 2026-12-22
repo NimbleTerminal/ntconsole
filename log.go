@@ -68,7 +68,8 @@ const defaultLogMax = 1000
 
 // Log is the console's scrollback: a bounded ring of logical entries, safe
 // for concurrent use. It yields semantic [Line]s; wrapping is the renderer's
-// job, so scrolling counts entries, not wrapped rows. The unterminated line
+// job, so the Log's own scrolling counts entries, not wrapped rows (a [Model]
+// that knows its size scrolls by rows: see [Model.SetSize]). The unterminated line
 // a [Log.Writer] is still writing is shown after the entries, as one more
 // line, until its newline arrives; it does not count against the ring's
 // capacity or the scroll position.
@@ -79,7 +80,8 @@ type Log struct {
 	head    int          // index of the oldest entry in buf
 	n       int          // number of entries held
 	nextID  int          // the id the next line to begin gets
-	anchor  int          // entries shown when scrolled back; < 0 means following
+	back    bool         // the view is scrolled back, to bottom; else it follows
+	bottom  logPos       // the last row shown when scrolled back
 	partial []*logWriter // writers with an unterminated line, by when it began
 	changed chan struct{}
 	// observers are called with each committed line (see Observe), in the
@@ -87,13 +89,20 @@ type Log struct {
 	observers []*func(Entry)
 }
 
+// logPos is a row of the log's text: a line's id (see Log.textAt), kept
+// while lines come and go around it, and the row (from 0) of those the line
+// wraps onto at the width drawn, or wholeLine for its last one.
+type logPos struct{ id, row int }
+
+const wholeLine = -1
+
 // NewLog returns a Log that keeps the newest max entries. A max of zero or
 // less means 1000.
 func NewLog(max int) *Log {
 	if max <= 0 {
 		max = defaultLogMax
 	}
-	return &Log{max: max, anchor: -1, changed: make(chan struct{}, 1)}
+	return &Log{max: max, changed: make(chan struct{}, 1)}
 }
 
 // Changed returns a channel with a buffer of one that receives a value after
@@ -188,9 +197,6 @@ func (l *Log) pushMarked(kind Kind, mark, text string, id int) {
 	}
 	l.buf[l.head] = e
 	l.head = (l.head + 1) % l.max
-	if l.anchor > 1 {
-		l.anchor-- // keep the view on the same entries
-	}
 }
 
 // Observe calls fn with every line the log commits from now on, in order:
@@ -223,7 +229,8 @@ func (l *Log) Clear() {
 		w.partial, w.id = nil, -1
 	}
 	l.partial = nil
-	l.buf, l.head, l.n, l.anchor = nil, 0, 0, -1
+	l.buf, l.head, l.n = nil, 0, 0
+	l.back, l.bottom = false, logPos{}
 	l.signal()
 }
 
@@ -232,30 +239,38 @@ func (l *Log) Clear() {
 // the oldest entry and ctrl+end resumes following. Paging past the newest
 // entry also resumes following.
 func (l *Log) Scroll(k Key, page int) bool {
-	if page < 1 {
-		page = 1
+	delta, ok := scrollKey(k, page)
+	if ok {
+		l.ScrollBy(delta)
 	}
-	var delta int
+	return ok
+}
+
+// scrollAll is a distance past either end of any log.
+const scrollAll = 1 << 30
+
+// scrollKey is how far a scrolling key moves the view when a page is page:
+// back when negative, and scrollAll for an end of the log. ok is false for
+// any other key.
+func scrollKey(k Key, page int) (delta int, ok bool) {
+	page = max(1, page)
 	switch {
 	case k.Paste:
-		return false
+		return 0, false
 	case k.Mod == 0 && k.Code == KeyPgUp:
-		delta = -page
+		return -page, true
 	case k.Mod == 0 && k.Code == KeyPgDown:
-		delta = page
+		return page, true
 	case k.Mod == ModShift && k.Code == KeyUp:
-		delta = -1
+		return -1, true
 	case k.Mod == ModShift && k.Code == KeyDown:
-		delta = 1
+		return 1, true
 	case k.Mod == ModCtrl && k.Code == KeyHome:
-		delta = -(1 << 30)
+		return -scrollAll, true
 	case k.Mod == ModCtrl && k.Code == KeyEnd:
-		delta = 1 << 30
-	default:
-		return false
+		return scrollAll, true
 	}
-	l.ScrollBy(delta)
-	return true
+	return 0, false
 }
 
 // ScrollBy scrolls the view delta entries: back (older) when negative,
@@ -263,63 +278,101 @@ func (l *Log) Scroll(k Key, page int) bool {
 func (l *Log) ScrollBy(delta int) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	cur := l.anchor
-	if cur < 0 {
-		cur = l.n
+	cur := l.n // the entries shown
+	if l.back {
+		cur = 1 // the oldest, if the line the view was at has left the log
+		for i, ln := range l.orderLocked() {
+			if ln.id == l.bottom.id {
+				cur = i + 1
+				break
+			}
+		}
 	}
-	next := cur + delta
-	if next < 1 {
-		next = 1
-	}
+	next := max(1, cur+delta)
 	if next >= l.n {
-		next = -1
+		l.moveLocked(logPos{}, false, true)
+		return
 	}
-	if l.n == 0 {
-		next = -1
+	l.moveLocked(logPos{id: l.at(next - 1).id, row: wholeLine}, true, true)
+}
+
+// moveLocked scrolls the view back to p, or resumes following when back is
+// false, and signals when asked and that is a change. The caller holds l.mu.
+func (l *Log) moveLocked(p logPos, back, signal bool) {
+	if back == l.back && p == l.bottom {
+		return
 	}
-	if next != l.anchor {
-		l.anchor = next
+	l.back, l.bottom = back, p
+	if signal {
 		l.signal()
 	}
 }
 
-// Lines returns the entries up to the scroll anchor, oldest first, as lines
+// follow shows the newest entries from now on.
+func (l *Log) follow() {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.moveLocked(logPos{}, false, true)
+}
+
+// scrollTo makes p the last row shown.
+func (l *Log) scrollTo(p logPos, signal bool) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.moveLocked(p, true, signal)
+}
+
+// position returns every line, as order does, and the last row shown when
+// the view is scrolled back.
+func (l *Log) position() (lines []logLine, bottom logPos, back bool) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.orderLocked(), l.bottom, l.back
+}
+
+// Lines returns the entries up to the one scrolled to, oldest first, as lines
 // of one span each, and whether the view is following the newest entry.
 // Renderers fill from the bottom up, wrapping as they go, and when not
 // following draw a "more below" marker on the last row. When following, the
 // unterminated lines of writers come last, in the order they began.
 func (l *Log) Lines() (lines []Line, following bool) {
-	lines, following, _, _ = l.view()
-	return lines, following
+	v := l.view()
+	return v.lines, v.following
 }
 
-// view is [Log.Lines] with the id of each line (see [Log.textAt]).
-func (l *Log) view() (lines []Line, following bool, ids, marks []int) {
+// logView is what a Log shows: [Log.Lines], with the id (see [Log.textAt])
+// and the mark's length of each line, and how many of the last line's rows
+// are shown, 0 for all of them.
+type logView struct {
+	lines      []Line
+	following  bool
+	ids, marks []int
+	lastRows   int
+}
+
+func (l *Log) view() logView {
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	end := l.n
-	if l.anchor >= 0 && l.anchor < l.n {
-		end = l.anchor
-	}
-	lines = make([]Line, end, end+len(l.partial))
-	ids = make([]int, end, end+len(l.partial))
-	marks = make([]int, end, end+len(l.partial))
-	for i := range lines {
-		e := l.at(i)
-		lines[i] = Line{{Text: e.Text, Role: e.Kind.role()}}
-		ids[i], marks[i] = e.id, e.mark
-	}
-	if l.anchor >= 0 {
-		return lines, false, ids, marks
-	}
-	for _, w := range l.partial {
-		if text := sanitize(string(w.partial)); text != "" {
-			lines = append(lines, Line{{Text: text, Role: w.kind.role()}})
-			ids = append(ids, w.id)
-			marks = append(marks, 0)
+	all := l.orderLocked()
+	v := logView{following: !l.back}
+	if l.back {
+		end := min(1, len(all)) // the oldest, if the line scrolled to has left the log
+		for i, ln := range all {
+			if ln.id == l.bottom.id {
+				end, v.lastRows = i+1, l.bottom.row+1
+				break
+			}
 		}
+		all = all[:end]
 	}
-	return lines, true, ids, marks
+	v.lines = make([]Line, len(all))
+	v.ids = make([]int, len(all))
+	v.marks = make([]int, len(all))
+	for i, ln := range all {
+		v.lines[i] = Line{{Text: ln.text, Role: ln.kind.role()}}
+		v.ids[i], v.marks[i] = ln.id, ln.mark
+	}
+	return v
 }
 
 // newID returns a new line id. The caller holds l.mu.
@@ -346,6 +399,8 @@ func (l *Log) Entries() []Entry {
 type logLine struct {
 	id   int
 	text string
+	mark int // as in Entry
+	kind Kind
 }
 
 // order returns every line in the order they are drawn: the entries, oldest
@@ -356,14 +411,19 @@ type logLine struct {
 func (l *Log) order() []logLine {
 	l.mu.Lock()
 	defer l.mu.Unlock()
+	return l.orderLocked()
+}
+
+// orderLocked is order for a caller that holds l.mu.
+func (l *Log) orderLocked() []logLine {
 	out := make([]logLine, 0, l.n+len(l.partial))
 	for i := range l.n {
 		e := l.at(i)
-		out = append(out, logLine{e.id, e.Text})
+		out = append(out, logLine{id: e.id, text: e.Text, mark: e.mark, kind: e.Kind})
 	}
 	for _, w := range l.partial {
 		if t := sanitize(string(w.partial)); t != "" {
-			out = append(out, logLine{w.id, t})
+			out = append(out, logLine{id: w.id, text: t, kind: w.kind})
 		}
 	}
 	return out

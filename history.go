@@ -54,7 +54,7 @@ func (h *History) trim() {
 // returned, but the in-memory history is still updated.
 func (h *History) Add(entry string) error {
 	h.ResetNav()
-	entry = flattenEntry(entry)
+	entry = strings.TrimSpace(oneLine(entry))
 	if entry == "" {
 		return nil
 	}
@@ -65,15 +65,6 @@ func (h *History) Add(entry string) error {
 	h.trim()
 	h.pos = len(h.entries)
 	return h.store.Append(entry)
-}
-
-// flattenEntry replaces each run of line breaks with one space and trims
-// surrounding whitespace.
-func flattenEntry(s string) string {
-	if strings.ContainsAny(s, "\r\n") {
-		s = strings.Join(strings.FieldsFunc(s, func(r rune) bool { return r == '\r' || r == '\n' }), " ")
-	}
-	return strings.TrimSpace(s)
 }
 
 // Prev steps back to the previous (older) entry that starts with the draft.

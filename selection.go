@@ -40,7 +40,7 @@ const (
 	// multiClickTime is how soon a press on the same cell counts as the next
 	// click of a double or triple click.
 	multiClickTime = 500 * time.Millisecond
-	// wheelStep is the entries a turn of the wheel scrolls.
+	// wheelStep is the rows a turn of the wheel scrolls.
 	wheelStep = 3
 )
 
@@ -232,7 +232,7 @@ func rowEnd(s Screen, rows []logRow, i int) selSpan {
 //
 // A press on the log starts a selection, which a drag extends; a press
 // twice on the same cell selects a word, three times the whole line.
-// Dragging past the top or bottom of the log scrolls it one entry per
+// Dragging past the top or bottom of the log scrolls it one row per
 // event (see [Model.DragPastEdge] for a pointer held still there). A release with text selected requests a copy of it (see
 // [Model.TakeCopy]); the selection stays drawn until the next press, esc, or
 // [Model.ClearSelection]. A press elsewhere in the area (the prompt, the
@@ -244,15 +244,16 @@ func (m *Model) Mouse(ev Mouse, s Screen, w, h int, f *Frame) bool {
 		ev.Time = time.Now()
 	}
 	sel := &m.sel
+	iw, ih := f.Inner(w, h)
 	switch ev.Action {
 	case MouseWheelUp, MouseWheelDown:
 		if ev.X < 0 || ev.Y < 0 || ev.X >= w || ev.Y >= h {
 			return false
 		}
 		if ev.Action == MouseWheelUp {
-			m.Log.ScrollBy(-wheelStep)
+			m.scrollRows(s, iw, ih, -wheelStep)
 		} else {
-			m.Log.ScrollBy(wheelStep)
+			m.scrollRows(s, iw, ih, wheelStep)
 		}
 		return true
 	case MousePress:
@@ -298,10 +299,10 @@ func (m *Model) Mouse(ev Mouse, s Screen, w, h int, f *Frame) bool {
 			return true
 		case hitAbove:
 			sel.edge = -1
-			m.Log.ScrollBy(-1)
+			m.scrollRows(s, iw, ih, -1)
 		case hitBelow:
 			sel.edge = 1
-			m.Log.ScrollBy(1)
+			m.scrollRows(s, iw, ih, 1)
 		}
 		if sp != sel.anchor {
 			sel.on = true
