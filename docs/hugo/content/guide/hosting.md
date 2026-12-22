@@ -1,0 +1,144 @@
+---
+title: "Putting it in a game"
+weight: 50
+---
+
+# Putting it in a game
+
+A console in a game shares its keys, its mouse and its screen. The console leaves those decisions to you. This page covers the usual ones: a console that opens over the game, and one that is always on screen with it, as in [Snake]({{< relref "snake" >}}).
+
+## Who gets the keys
+
+Keep a flag for whether the console is open. While it is, give it every key and act only on the ones it returns:
+
+```go
+if g.open {
+	if !g.con.Update(k) && k.String() == "`" {
+		g.open = false
+	}
+	return
+}
+if k.String() == "`" {
+	g.open = true
+	return
+}
+g.play(k)
+```
+
+`Update` returns false for a key the console has no use for. Do not pass those on to the game while the console is open: the player is typing.
+
+### Keys that are always yours
+
+The key that closes the console would normally be typed into it. List such keys in `Options.Reserved` and `Update` always returns them to you:
+
+```go
+con, err := ntconsole.New(ntconsole.Options{
+	Prompt:   "> ",
+	Slash:    true,
+	Reserved: ntconsole.Actions{{ID: "console", Keys: []string{"`"}}},
+})
+```
+
+Keys are named as `Key.String` gives them: `` ` ``, `ctrl+o`, `alt+x`, `shift+up`.
+
+### Esc
+
+Players expect esc to close the console, but it also closes the menu and drops a selection. Let those go first:
+
+```go
+if k.String() == "esc" && !g.con.Busy() {
+	g.open = false
+	return
+}
+```
+
+### A console that is always on screen
+
+Then there is nothing to open, only a choice of who has the keys. Pick a key to move them, such as shift+tab, which the console has no use for:
+
+```go
+if name == "shift+tab" {
+	a.typing = !a.typing
+	return nil
+}
+if a.typing {
+	if !a.con.Update(k) && name == "ctrl+c" { // on an empty line
+		return tea.Quit
+	}
+	return nil
+}
+```
+
+Set the frame's `Dim` while the game has them. The console is then drawn faint and without a cursor, so nobody types into it by mistake:
+
+```go
+a.frame.Dim = !a.typing
+```
+
+A click can move them too: see [Mouse](#mouse).
+
+### Ctrl+C
+
+With text selected, Ctrl+C copies it. Otherwise it clears the line. On an empty line `Update` returns it to you, so a program can quit on it without losing what someone was typing.
+
+## Size
+
+Tell the console how large you draw it whenever that changes:
+
+```go
+g.con.SetSize(width, height/2, frame) // the same numbers you draw it with
+```
+
+It then scrolls by the rows on screen, so a long line that wraps can be read to its end and a page is a page. Without a size it still works, but the scrolling keys move by whole log lines.
+
+## Mouse
+
+`Model.Mouse` takes the event together with what you drew: the screen, its size and its frame. Coordinates are cells from the console's top-left corner. With Bubble Tea, `teaconsole.MouseFrom` converts them, given where that corner is:
+
+```go
+if ev, ok := teaconsole.MouseFrom(msg, x, y); ok && g.open {
+	g.con.Mouse(ev, g.con.Screen(), w, h, frame)
+}
+```
+
+`Mouse` returns false for an event it has no use for, such as a press outside the console, which you can give to whatever is there. Pass it every event all the same, because a drag that begins in the console may leave it.
+
+Where the console and the game are both on screen, a click can also choose which has the keys:
+
+```go
+if _, ok := msg.(tea.MouseClickMsg); ok {
+	switch at := image.Pt(msg.Mouse().X, msg.Mouse().Y); {
+	case at.In(a.conAt):
+		a.typing = true
+	case at.In(a.boardAt):
+		a.typing = false
+	}
+}
+```
+
+A pointer held still past the edge of the log sends no events, though people expect the log to keep scrolling under it. While `con.DragPastEdge()` is true, send the last drag again a few times a second.
+
+## Clipboard
+
+The console asks for a copy when a selection is made, or when a command calls `ctx.Copy(text)`. Your program does the copying. After each `Update` and `Mouse`:
+
+```go
+if text, ok := con.TakeCopy(); ok {
+	clipboard.Write(text)
+}
+```
+
+`teaconsole.Copy` does this for a terminal, with the OSC 52 sequence. Some terminals refuse it or ask first, and a program cannot tell.
+
+## Without Bubble Tea
+
+Build the keys yourself. A key that types something carries its text. The others have a code, and modifiers if held:
+
+```go
+con.Update(ntconsole.Key{Code: 'a', Text: "a"})
+con.Update(ntconsole.Key{Code: ntconsole.KeyBackspace})
+con.Update(ntconsole.Key{Code: 'u', Mod: ntconsole.ModCtrl})
+con.Update(ntconsole.Key{Text: "pasted text", Paste: true})
+```
+
+The core has no terminal code in it, and builds with TinyGo and for `js/wasm`.

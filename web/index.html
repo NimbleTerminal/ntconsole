@@ -1,0 +1,41 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <title>ntconsole — an in-game console, in WebAssembly</title>
+    <link rel="stylesheet" href="site.css" />
+  </head>
+  <body>
+    <header>
+      <div class="brand">
+        <strong>ntconsole</strong>
+        <span>An in-game console for Go, in WebAssembly</span>
+      </div>
+      <div class="meta">
+        <span id="status">Loading…</span>
+        <button id="restart" type="button" title="Reload demo">Restart ↻</button>
+        <a href="docs/">Guide</a>
+        <a href="https://github.com/NimbleTerminal/ntconsole">GitHub</a>
+        <a href="LICENSE">MIT</a>
+      </div>
+    </header>
+    <section id="controls" aria-label="Demo controls"></section>
+    <main>
+      <div id="terminal"></div>
+    </main>
+    <footer>
+      <span>
+        Type <kbd>/</kbd> for the commands: try <code>/level</code>, <code>/speed 20</code>, or any text.
+        <kbd>Shift</kbd>+<kbd>Tab</kbd> or a click gives the snake the keys, and the arrows steer it.
+      </span>
+      <span>
+        Powered by <a href="https://pkg.go.dev/nimbleterminal.dev/booba">booba</a> ·
+        Made by <a href="https://nimble.markets">Nimble.Markets</a>
+      </span>
+      <span id="renderer"></span>
+    </footer>
+    <script src="wasm_exec.js"></script>
+    <script type="module" src="site.js"></script>
+  </body>
+</html>

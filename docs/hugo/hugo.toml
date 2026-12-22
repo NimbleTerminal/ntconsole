@@ -1,0 +1,56 @@
+baseURL = "https://nimbleterminal.github.io/ntconsole/docs/"
+title = "ntconsole"
+theme = "hugo-book"
+contentDir = "content"
+
+# Disable auto-generated timestamps for reproducible builds
+enableGitInfo = false
+
+[params]
+  description = "An in-game console for Go"
+
+  # hugo-book theme params
+  BookTheme = "auto"
+  # The table of contents takes a column of the page. The theme lets a page
+  # turn it off but not on, so it is on here, and pages too short to want
+  # one say bookToC: false in their front matter.
+  BookToC = true
+  BookSection = "*"
+  BookRepo = "https://github.com/NimbleTerminal/ntconsole"
+  BookEditPath = "edit/main/docs/hugo"
+  BookDateFormat = "January 2, 2006"
+  BookSearch = true
+  BookComments = false
+
+# The README's screenshots are mounted in, so the guide shows them
+# without a second copy of them.
+[module]
+  [[module.mounts]]
+    source = "content"
+    target = "content"
+  [[module.mounts]]
+    source = "assets"
+    target = "assets"
+  [[module.mounts]]
+    source = "layouts"
+    target = "layouts"
+  [[module.mounts]]
+    source = "static"
+    target = "static"
+  [[module.mounts]]
+    source = "../images"
+    target = "static/images"
+
+[markup]
+  [markup.goldmark]
+    [markup.goldmark.renderer]
+      unsafe = true
+  [markup.tableOfContents]
+    endLevel = 4
+    ordered = false
+    startLevel = 2
+
+[outputs]
+  home = ["HTML", "RSS"]
+  section = ["HTML"]
+  page = ["HTML"]

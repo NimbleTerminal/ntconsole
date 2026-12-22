@@ -1,25 +1,36 @@
-# ntconsole
+# ntconsole — an in-game console for Go
 
-`ntconsole` (`nimbleterminal.dev/ntconsole`) is a small in-game console for the
-Nimble Terminal platform: a line editor with a kill ring, history with reverse
-search, a command registry with tab completion, scrollback, and renderers. The
-core has no UI toolkit in it, so one console serves a terminal program, a
-browser canvas and TinyGo/WASM alike.
+<p>
+    <a href="https://github.com/NimbleTerminal/ntconsole/tags"><img src="https://img.shields.io/github/tag/NimbleTerminal/ntconsole.svg" alt="Latest Release"></a>
+    <a href="https://pkg.go.dev/nimbleterminal.dev/ntconsole"><img src="https://pkg.go.dev/badge/nimbleterminal.dev/ntconsole.svg" alt="Go Reference"></a>
+    <a href="https://nimbleterminal.github.io/ntconsole/"><img src="https://img.shields.io/badge/demo-WebAssembly-4dd8f0.svg" alt="Live Demo"></a>
+    <a href="./LICENSE"><img src="https://img.shields.io/badge/license-MIT-blue.svg" alt="License: MIT"></a>
+</p>
 
-## TinyGo and WASM
+`ntconsole` is the line you drop down over a game to type commands, read what happened and change things as they run. It gives you the prompt, the commands and the log. Your program keeps the screen and the input: you pass keys in and draw lines out. The same console works in a [Bubble Tea](https://github.com/charmbracelet/bubbletea) program, a browser page or a rendered frame.
 
-The core package `ntconsole` imports only the standard library and
-`github.com/charmbracelet/x/ansi`, and builds with TinyGo
-(`tinygo build -target wasm ./internal/tinycheck`) and with
-`GOOS=js GOARCH=wasm`. Host toolkits sit in subpackages that import them:
+[Try it in your browser](https://nimbleterminal.github.io/ntconsole/) · [Guide](https://nimbleterminal.github.io/ntconsole/docs/) · [Examples](./examples) · [API](https://pkg.go.dev/nimbleterminal.dev/ntconsole)
 
-- `ntconsole/teaconsole` adapts Bubble Tea v2 (this README's example).
-- `ntconsole/tinyconsole` draws with TinyBubbles (the only package that imports it; `tinygo build -target wasm ./internal/tinycheck/raster` covers it).
+![A console above a snake game, with its command menu open](docs/images/menu.png)
 
-History stores are chosen by build tag: a file store (`!js && !tinygo`), a
-`localStorage` store (`js`), and a memory store that always builds.
+- **Prompt**: emacs-style editing with a kill ring, history that survives restarts, reverse search.
+- **Commands**: aliases, quoted arguments, help, and a menu that completes names and values as you type.
+- **Log**: written from any goroutine, scrolled by the rows on screen, and showing a line while it is still being written.
+- **Mouse**: select by drag, word or line, and copy.
+- **Drawing**: terminal text or an `image.RGBA`, with an optional frame, or a renderer of your own.
+- **Remote control**: another process can enter lines and follow the log.
 
-## A minimal Bubble Tea program
+## Installation
+
+`ntconsole` needs Go 1.26 or newer and builds with `CGO_ENABLED=0`.
+
+```sh
+go get nimbleterminal.dev/ntconsole@latest
+```
+
+## Quickstart
+
+A complete program with one command. Type `/greet world`, or `/` for the menu.
 
 ```go
 package main
@@ -34,9 +45,24 @@ import (
 	"nimbleterminal.dev/ntconsole/teaconsole"
 )
 
+const intro = `hello: the smallest complete ntconsole program
+
+ntconsole is an in-game console for Go: this prompt, its commands and this log.
+A game shows it over or next to its own screen. Here it is the whole program.
+
+Try:
+  /greet world   the one command this program adds
+  /              the menu of commands
+  any text       without a slash, it goes to the program, which repeats it
+  up, ctrl+r     lines you entered before
+  a mouse drag   selects text here, and copies it
+
+/help lists the commands. Ctrl+C on an empty line quits.
+`
+
 type app struct {
-	con           *ntconsole.Model
-	width, height int
+	con  *ntconsole.Model
+	w, h int
 }
 
 func (a *app) Init() tea.Cmd { return teaconsole.Wait(a.con.Log) }
@@ -44,41 +70,35 @@ func (a *app) Init() tea.Cmd { return teaconsole.Wait(a.con.Log) }
 func (a *app) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	switch msg := msg.(type) {
 	case tea.WindowSizeMsg:
-		a.width, a.height = msg.Width, msg.Height
-		a.con.SetSize(a.width, a.height, nil) // so it scrolls by the rows drawn
-	case teaconsole.ChangedMsg:
-		return a, teaconsole.Wait(a.con.Log) // re-arm
+		a.w, a.h = msg.Width, msg.Height
+		a.con.SetSize(a.w, a.h, nil)
+	case teaconsole.ChangedMsg: // something wrote to the log
+		return a, teaconsole.Wait(a.con.Log)
 	case tea.PasteMsg:
 		a.con.Update(teaconsole.PasteFrom(msg))
 	case tea.KeyPressMsg:
 		if !a.con.Update(teaconsole.KeyFrom(msg)) && msg.String() == "ctrl+c" {
-			return a, tea.Quit // ctrl+c on an empty line, nothing selected
+			return a, tea.Quit
 		}
 	case tea.MouseMsg:
 		if ev, ok := teaconsole.MouseFrom(msg, 0, 0); ok {
-			a.con.Mouse(ev, a.con.Screen(), a.width, a.height, nil)
+			a.con.Mouse(ev, a.con.Screen(), a.w, a.h, nil)
 		}
 	}
-	cmd, _ := teaconsole.Copy(a.con) // a selection or a command asked to copy
+	cmd, _ := teaconsole.Copy(a.con) // a selection, or a command, asked to copy
 	return a, cmd
 }
 
 func (a *app) View() tea.View {
-	v := tea.NewView(ntconsole.RenderTerm(a.con.Screen(), a.width, a.height, ntconsole.DefaultTermTheme()))
-	v.MouseMode = tea.MouseModeCellMotion // presses, and motion while a button is held
+	v := tea.NewView(ntconsole.RenderTerm(a.con.Screen(), a.w, a.h, ntconsole.DefaultTermTheme()))
+	v.AltScreen = true
+	v.MouseMode = tea.MouseModeCellMotion
 	return v
 }
 
 func main() {
-	con, err := ntconsole.New(ntconsole.Options{
-		Prompt: "> ",
-		Slash:  true,
-		Store:  ntconsole.NewFileStore("history.txt", 500),
-	})
-	if err != nil {
-		fmt.Fprintln(os.Stderr, "history:", err) // the model still works
-	}
-	_ = con.Registry.Register(ntconsole.Command{
+	con, _ := ntconsole.New(ntconsole.Options{Prompt: "> ", Slash: true})
+	con.Registry.Register(ntconsole.Command{
 		Name:    "greet",
 		Usage:   "greet NAME",
 		Summary: "say hello",
@@ -87,290 +107,66 @@ func main() {
 			return nil
 		},
 	})
-	con.OnText = func(ctx *ntconsole.Ctx, text string) { fmt.Fprintln(ctx.Out, "you said:", text) }
+	con.OnText = func(ctx *ntconsole.Ctx, text string) {
+		fmt.Fprintln(ctx.Out, "you said:", text)
+	}
+	con.Log.Add(ntconsole.KindOutput, intro)
 	if _, err := tea.NewProgram(&app{con: con}).Run(); err != nil {
 		fmt.Fprintln(os.Stderr, err)
+		os.Exit(1)
 	}
 }
 ```
 
-`Model.Update` returns false for keys the host should handle: ones listed in
-`Options.Reserved`, keys the editor does not bind, and ctrl+c on an empty line
-with no text selected.
-`teaconsole.Wait` wakes the program when something writes to the log from
-another goroutine; re-arm it after every `ChangedMsg`.
+[Getting started](https://nimbleterminal.github.io/ntconsole/docs/guide/getting-started/) explains each part, and [Putting it in a game](https://nimbleterminal.github.io/ntconsole/docs/guide/hosting/) covers opening, closing and sharing the keys.
 
-A log writer streams: the text it has written since its last newline shows at
-once as a provisional last line (in the writer's own style) and grows with each
-write, which also wakes the host; the newline turns it into an ordinary line.
-Partial lines of several writers show in the order they began, do not count
-against the log's capacity, and are dropped by `Log.Clear`.
+## Packages
 
-## The model
+| Package | Purpose | Builds for |
+| --- | --- | --- |
+| [`ntconsole`](https://pkg.go.dev/nimbleterminal.dev/ntconsole) | The console, and drawing it as terminal text. Imports only the standard library and `charmbracelet/x/ansi` | native, `js/wasm`, TinyGo |
+| [`ntconsole/teaconsole`](./teaconsole) | Turns Bubble Tea v2 keys, pastes and mouse events into the console's, and copies to the clipboard | native, `js/wasm` |
+| [`ntconsole/tinyconsole`](./tinyconsole) | Draws the console onto an image with TinyBubbles, in the Tiny5 Mono pixel font | native, `js/wasm`, TinyGo |
+| [`ntconsole/remote`](./remote) | Lets another process on the machine enter lines and read the log | native |
 
-`ntconsole.New(Options)` returns a `*Model` that holds an `Editor`, a `History`,
-a `Registry`, a `Log` and a completion `List`, all exported so a host can
-configure them.
+## Examples
 
-- `Update(Key) bool` applies one key. Hosts translate their own events into
-  `ntconsole.Key` (`teaconsole.KeyFrom` and `PasteFrom` do it for Bubble Tea).
-- `SetSize(w, h, frame)` tells the model the size it is drawn at, so that the
-  scrolling keys move the log by the rows on screen: a line that wraps onto more
-  rows than fit can be read whole, pgup and pgdown skip nothing, and the oldest
-  page stays a full one. Call it when the size changes. Without it those keys move
-  by entries, and pgup and pgdown by `Model.PageSize` of them.
-- `Screen() Screen` returns what to draw, as semantic lines and a cursor offset,
-  with no wrapping and no colors.
-- `Ctx() *Ctx` is the context commands run with. `Out` and `Err` write to the
-  log, `Host` is `Options.Host`, and `Go(fn)` runs `fn` on a goroutine with a
-  log writer. The log and these writers are safe to use from any goroutine;
-  everything else belongs to the UI goroutine. `Out` and `Err` are for output
-  written synchronously inside `Run` (the model flushes them after each
-  submitted line); background work should use `ctx.Go`.
-- `OnText` receives lines that are not commands.
+The [examples](./examples) are a separate Go module, so the library does not inherit their dependencies.
 
-Errors from `New` are only history load errors. The model still works, and the
-error is also in the log.
+| Example | Run | Shows |
+| --- | --- | --- |
+| [`hello`](./examples/hello) | `task run-hello` | The program above |
+| [`snake`](./examples/snake) | `task run-snake`, or [in the browser](https://nimbleterminal.github.io/ntconsole/) | A game with a console above it: commands that change it as it runs, completion, background output, copying and saved history |
 
-## Slash commands
+Without [Task](https://taskfile.dev), use `go -C examples run ./snake`.
 
-With `Options.Slash` on, a line starting with `/` is a command (`/load
-standard`) and any other line goes to `OnText` as prompt text. With it off,
-every line is dispatched. `Registry.Dispatch` itself always takes a line without
-the slash. `help` and `clear` are built in.
+## Guide
 
-A command's arguments are split as a shell splits them, by `Split`: quotes and
-backslashes group and escape. A command that takes free text (`/say don't
-panic`) sets `Command.RawArgs`, and gets the text as typed in
-`Invocation.ArgLine`. A `Complete` func gives values plainly: one with a space or
-a quote in it, such as `New Folder`, is inserted in quotes, so it is one argument.
-
-With Slash on the model also runs a command menu: while the line is a lone
-command word (it starts with `/` and has no space) and the menu has not been
-dismissed, it lists the commands whose name or an alias starts with the word
-(case-insensitive, sorted by name), each as `/name` with its `Summary`.
-`Busy()` is true while it is open. A host draws it from `Screen.ListTitle` (the
-title line) and `Screen.List` (the rows, or one muted "(no matching commands)"
-row); `Layout` caps the popup at 12 rows (title and 11 commands, windowed
-around the highlight) and never takes more rows than the screen can spare, so
-the log shrinks first. Enter on a word that already names a command or alias
-runs it (`/date` is one enter); on a partial word it completes to `/name `,
-and tab always completes.
-
-Once the command word is complete (`/name ` naming a registered command or
-alias, with the cursor past it) the menu becomes an argument popup. Its title
-is the command's `Usage` (with a leading `/`), ` · ` and its `Summary`; its
-rows are `Registry.Complete`'s candidates for the word under the cursor (the
-command's `Complete` func, filtered live by prefix), each with its `Note`. A
-command with no `Complete`, or no candidates for the word, shows the title and
-one muted row: `(no arguments — enter runs it)` for a command with no
-`Complete` whose `Usage` is only its name, else the first line of its `Help`,
-or `(type a value)`. A `Candidate` with `Example` set is drawn muted and never
-highlighted by default (enter then runs the line as typed; tab takes the first
-candidate; up/down moves onto an example, after which enter inserts it). A
-candidate that is the word already typed in full is highlighted before any
-other, so enter never swaps a word for a longer one listed first. The
-highlight is also hidden while nothing is typed for the word, so enter on
-`/name ` runs the line (a status query never changes state by accident); tab
-and the first up or down bring the candidates in. With no candidates up and
-down fall through to the history. Tab or enter
-inserts the highlighted candidate in place of the word, plus a space, and the
-popup refreshes for the next argument; enter submits instead when the
-highlighted candidate is the word already typed in full, nothing is
-highlighted, or there are no candidates. Esc closes it until the command word changes or the line is
-cleared. `Busy()` is true while it is open. In Slash mode this popup replaces
-the tab-tab completion list, which is left for a dismissed popup and for
-hosts without Slash.
-
-## Keys
-
-| Keys | Action |
+| | In the guide |
 | --- | --- |
-| left, right, ctrl+b, ctrl+f | move by character |
-| alt+b, alt+f | move by word |
-| home, end, ctrl+a, ctrl+e | start and end of line |
-| backspace, delete, ctrl+d | delete a character |
-| ctrl+w, alt+d | delete a word back or forward (into the kill ring) |
-| ctrl+u, ctrl+k | kill to start or end of line |
-| ctrl+y, alt+y | yank, then cycle the kill ring |
-| enter | submit |
-| ctrl+c | with text selected, copy it and clear the selection; else clear the line; on an empty line it is left to the host |
-| up, down | history, keeping the line being typed; with text typed, only the entries that start with it (case-sensitive), newest first; a recalled line that is edited or cleared starts a new walk |
-| ctrl+r | reverse search: type a query, ctrl+r for the next match, enter to take it, esc to cancel |
-| up, down, enter or tab, esc | in the slash menu: move (wrapping), complete the line to `/name ` (enter runs a word that already names a command), close it (esc keeps it closed until the `/` word is abandoned); with no match enter submits the line and tab closes the menu. Other keys edit the line and refilter, and a space after a command opens its argument popup |
-| up, down, enter or tab, esc | in the argument popup: move (wrapping), insert the highlighted candidate and a space (nothing is highlighted for an empty word or only examples: then enter submits and tab takes the first; enter also submits when the candidate is the word already typed, or there are no candidates, when tab does nothing and up/down walk the history), close it until the command word changes. Other keys edit the line and refilter |
-| tab | complete: one match is inserted with a space; several insert their common prefix, and a second tab opens the list |
-| up, down, tab or enter, esc | in the completion list: move, accept, close |
-| pgup, pgdown | scroll the log by a page |
-| shift+up, shift+down | scroll the log by one row |
-| ctrl+home, ctrl+end | oldest page; back to following new output (entering a line does that too) |
-| esc | with text selected, clear the selection (before anything else esc does) |
+| Arguments, completion, help | [Commands](https://nimbleterminal.github.io/ntconsole/docs/guide/commands/) · [The command menu](https://nimbleterminal.github.io/ntconsole/docs/guide/menu/) |
+| Writing to the log, goroutines | [Output and background work](https://nimbleterminal.github.io/ntconsole/docs/guide/output/) |
+| Keys, size, mouse, clipboard | [Putting it in a game](https://nimbleterminal.github.io/ntconsole/docs/guide/hosting/) |
+| Frames, colors, images, your own renderer | [Drawing](https://nimbleterminal.github.io/ntconsole/docs/guide/drawing/) |
+| Keeping lines between runs | [History](https://nimbleterminal.github.io/ntconsole/docs/guide/history/) |
+| Every key | [Keys and mouse](https://nimbleterminal.github.io/ntconsole/docs/guide/keys/) |
+| Scripts, tests and agents | [Driving it from another process](https://nimbleterminal.github.io/ntconsole/docs/guide/remote/) |
+| What it does not do | [Limits](https://nimbleterminal.github.io/ntconsole/docs/guide/limits/) |
 
-The editor's bindings are an `EditorKeyMap` and can be changed. A paste goes in as
-one line, each run of line breaks in it a space.
+The guide's source is in [`docs/hugo/content/guide`](./docs/hugo/content/guide).
 
-## Selection and copy
+## Open Collaboration
 
-The console selects text in its log with the mouse. A host converts its
-pointer events to `ntconsole.Mouse` (`MousePress`, `MouseDrag` and
-`MouseRelease` of the primary button, `MouseWheelUp` and `MouseWheelDown`)
-with `X` and `Y` the cell from the top-left of the console's own area, frame
-included, and passes them with the `Screen`, size and `Frame` it drew:
-`Model.Mouse(ev, screen, w, h, frame) bool`, false for an event it did not
-use (a press outside the area, motion with no drag going). The hit-test runs
-the same `Layout`, so it agrees with what was drawn. `teaconsole.MouseFrom(msg,
-x0, y0)` converts Bubble Tea mouse messages for a console at `(x0, y0)`.
+Run `task ci` before submitting changes. [AGENTS.md](./AGENTS.md) states the rules the code keeps to, and the guide's [Development](https://nimbleterminal.github.io/ntconsole/docs/guide/development/) page covers the examples, the browser demo and the guide.
 
-- A press on the log and a drag select from cell to cell; a second press on
-  the same cell within half a second selects a word (letters, digits and
-  `_-.:/@~+#%`, or a run of spaces; any other character alone), a third the
-  whole line. Dragging above or below the log scrolls it a row per event;
-  `DragPastEdge()` tells a host to resend the last drag on a timer while the
-  pointer rests there.
-  A press on the prompt or the frame clears the selection. The wheel scrolls
-  the log three rows.
-- The selection is anchored in the log's logical lines (a line's id, given
-  when the line begins, a writer's unterminated line at its first byte, and
-  kept when its newline lands, and a byte offset into its text), not screen
-  rows, so it survives scrolling, resizing and new output, a streaming line's
-  included; lines evicted from the ring drop out of it, and a selection with
-  none of its lines left ends. Only the log is selectable, not the prompt
-  line.
-- `Selection() (text, ok)` is the selected text: each line's selected part,
-  trailing spaces trimmed, joined by newlines; a wrapped line is one line
-  and a writer's unterminated line is taken as it stands. `ClearSelection()`
-  drops it, `HasSelection()` tells. `Busy()` is true while there is one, and
-  esc clears it before it closes a menu or a host unfocuses the console.
-- `Screen` draws the selected part of each log line in `RoleSelection`:
-  reversed in `DefaultTermTheme`, and in tinyconsole the `Selected` style
-  (TinyBubbles has eight styles). A `Dim` frame keeps it.
-- Copying is the host's: a release with text selected, or a command calling
-  `Ctx.Copy(text)`, requests a copy, and `Model.TakeCopy() (text, ok)` takes
-  it. `teaconsole.Copy(model)` returns Bubble Tea's `SetClipboard` command
-  (OSC 52) and the text; whether the terminal allows clipboard writes cannot
-  be known. `Log.Entries()` gives the entries for commands that copy a part
-  of the log.
+- [Report an issue](https://github.com/NimbleTerminal/ntconsole/issues)
+- [Submit a pull request](https://github.com/NimbleTerminal/ntconsole/pulls)
 
-## Driving a console from another process
+## License
 
-`ntconsole/remote` (native only: no files for js/wasm or TinyGo) lets another
-process send lines to a console and read back its log, over a
-`net.Listener` the host chooses (a Unix socket in a private directory: the
-protocol has no authentication). The host implements `remote.Host`:
-`Submit(line) error` runs a line as if typed and entered, or refuses it with a
-reason the client is sent, and `Subscribe()` gives the events to send. A
-`remote.Hub` makes those: `FollowLog(log)` publishes every line the log
-commits (`Log.Observe`) with its kind and a number, `State(busy, asking,
-note)` publishes the host's state when it changes, and each subscriber has
-a bounded queue, so a client that falls behind is dropped and the host never
-waits. `Model.Run(text)` runs a line from elsewhere as an entered one
-(dispatch or `OnText`) without touching the line being typed: it is echoed
-as a `KindRemote` line (muted) that starts with `Options.RemoteMark`
-(default `⇢ `) on every row it wraps onto (`Log.AddMarked`), and is not
-added to the history; a typed line's echo shows the mark as `?`. Request
-text with a line break, a control character (C0, DEL, C1) or a bidirectional
-control is refused, and a client silent for `IdleTimeout` (10 minutes; a
-ping counts) is dropped.
+[MIT License](./LICENSE) — Copyright (c) 2026 [Neomantra Corp](https://www.neomantra.com).
 
-`(&remote.Server{App: "game"}).Serve(ctx, listener, host)` serves clients
-(at most 4 at once, request lines up to 16 KiB) until ctx ends;
-`remote.Dial(path)` is the client, with `Send(line)`, `Ping()` and
-`Events()`. The protocol is newline-delimited JSON: the server's hello
-`{"v":1,"app":"game","protocol":"ntconsole.remote/v1"}`, then requests `{"op":"line","text":"/load","id":"1"}`
-and `{"op":"ping"}`, and events `ack`, `refused` (with a `reason`), `log`
-(`kind`, `text`, `seq`), `state` (`busy`, `asking`, `note`) and `pong`; see the
-package doc.
+`tinyconsole` includes glyphs from [Tiny5 Mono](https://github.com/Gissio/font_Tiny5Mono) by Stefan Schmidt, under the [SIL Open Font License 1.1](./tinyconsole/fonts/OFL.txt). The guide uses the [hugo-book](https://github.com/alex-shpak/hugo-book) theme (MIT) and [Open Sans](https://fonts.google.com/specimen/Open+Sans) ([SIL Open Font License](./docs/hugo/static/fonts/OFL.txt)).
 
-A request may include a JSON number or string as its `id`. The server
-echoes it unchanged on `ack`, `refused` or `pong`. Invalid IDs are omitted.
-Every refusal includes a human-readable `reason` and a stable `code`.
-
-| Code | Meaning |
-| --- | --- |
-| `bad_request` | Malformed request, invalid ID or text, oversized line, or unknown operation |
-| `busy` | The host declined the submitted line |
-| `full` | The server has no room for a new client and closes the connection |
-
-A terminal host can keep a `teaconsole.Status{App: "game"}` and return
-its `Update(busy, asking)` command from Bubble Tea initialization and
-updates. It emits OSC 7501 with `id=console` on state changes. A question
-reports `blocked` even during work. Otherwise the state is `working` or
-`idle`. This lets `ntrecord ctl wait --status state=blocked` observe a
-question without opening a console socket.
-
-## Screen and renderers
-
-`Screen` holds the log lines (`Log`, with `Following` false while scrolled
-back), the open completion or menu rows (`List`, with the menu's title in `ListTitle`), and the `Prompt` line with `Cursor`, a
-byte offset into `Prompt.Text()`. A `Line` is a list of `Span`s, each with a
-semantic `Role` (normal, accent, selected, muted, error, echo, prompt, cursor,
-and selection for the mouse selection).
-Wrapping and horizontal scrolling belong to renderers, never the core.
-
-`RenderTerm(screen, w, h, theme)` is the terminal renderer. It returns exactly
-`h` lines of display width at most `w`: the prompt on the bottom row, scrolled
-sideways to keep the cursor cell visible (it never splits a wide grapheme), up
-to six list rows above it (a title row and up to eleven with the slash menu), with notes right-aligned, and the log filling the rest
-from the bottom up, wrapped by display width, with a `-- more below --` row when
-scrolled back. A `TermTheme` maps each role to an ANSI 256-color `Style`;
-`DefaultTermTheme()` is the stock one.
-
-### Frame
-
-A `*Frame` (`&ntconsole.Frame{Title: "console"}`) puts an optional rounded box
-around the console: `╭ ╮ ╰ ╯` corners with `─` and `│` edges, all `RoleMuted`,
-and the title (`RoleAccent`) set into the top edge as `─ title ─`, cut to fit.
-`LayoutFramed(screen, w, h, frame)` and `RenderTermFramed(screen, w, h, theme,
-frame)` lay the content out inside, at `(w-2)×(h-2)` by the rules of `Layout`;
-`frame.Inner(w, h)` is that inner size. A nil frame is `Layout` exactly, and
-under 10 columns or 5 rows no frame is drawn, so the content is not squeezed
-out. A frame with `Dim` set draws every span `RoleMuted`, the title, the content
-and the cursor too, for a console shown that does not have the keys.
-`tinyconsole.FillFramed` and `DrawFramed` take the same frame; the raster
-frame sits on the panel's outer cells, so the text is a cell in from the
-panel's edge.
-
-## Renderers
-
-A renderer turns a `Screen` into a picture. The cell renderers share one
-layout, `Layout(screen, w, h)`, which returns the `h` rows of at most `w` cells that
-`RenderTerm` draws (prompt, list and menu title, wrapped log, more-below marker), so they agree
-on what is where.
-
-- **Terminal**: `RenderTerm` (above), ANSI text for a Bubble Tea view or any
-  terminal.
-- **TinyBubbles raster**: `tinyconsole`. `tinyconsole.Fill(buffer, screen, font)`
-  fills a TinyBubbles `Buffer` from `Layout`, with a role as the cell's
-  `StyleID` (the first four roles are TinyBubbles' Normal, Accent, Selected and
-  Muted) and the cursor as `StyleID(RoleCursor)`. `Theme()` colors the eight
-  styles like `DefaultTermTheme` on a dark panel. `tinyconsole.RGBA` is a
-  `drivers.Displayer` that paints an `image.RGBA`, scaling each pixel to a
-  block and blending the panel color with an alpha so the picture shows
-  through. `Draw(img, rect, screen, scale, alpha)` does all of it, for example
-  from a post-process pass over a rendered frame; `FillFramed` and
-  `DrawFramed` add a `Frame`. Its font is `Tiny5Mono()`,
-  [Tiny5 Mono](https://github.com/Gissio/font_Tiny5Mono) by Stefan Schmidt
-  (SIL Open Font License 1.1; see `tinyconsole/fonts/`) in a 6×9 cell: ASCII,
-  Latin-1, General Punctuation, Arrows, the minus sign, Box Drawing and Block
-  Elements, compiled into a bitmap table (`go generate ./tinyconsole`
-  regenerates it from the BDF). A rune the font lacks is drawn as an ASCII
-  stand-in (`·` as `.`, `—` as `-`, `→` as `>`, ...) or `?`. TinyBubbles draws
-  one rune per cell, so a wide or combining grapheme shows its first rune plus
-  blank padding cells (columns stay aligned).
-- **nttypeset**: a proportional-font renderer, later.
-
-## Layout
-
-| Path | Contents |
-| --- | --- |
-| `key.go`, `text.go` | `Key`, `Role`, `Span`, `Line` |
-| `editor.go`, `keymap.go` | line editor and its key map |
-| `history.go`, `store_*.go` | history and its stores |
-| `command.go`, `invocation.go`, `complete.go` | registry, argument parsing, completion |
-| `list.go`, `menu.go`, `log.go` | completion list, slash menu, scrollback |
-| `scroll.go` | scrolling by the rows drawn |
-| `selection.go` | mouse selection, copy requests |
-| `model.go`, `term.go`, `frame.go` | the model, `Screen`, `Layout`, `RenderTerm`, `Frame` |
-| `teaconsole/` | Bubble Tea adapter |
-| `remote/` | drive a console from another process (native only) |
-| `tinyconsole/` | TinyBubbles raster renderer and the Tiny5 Mono font (`fonts/`, `internal/bdfgen`) |
+----
+Made with :heart: and :fire: by the team behind [Nimble Terminal](https://nimbleterminal.dev).

@@ -11,7 +11,7 @@ tasks:
       - task --list
 
   ci:
-    desc: "Run the checks: gofmt, go mod tidy -diff, vet, race tests, WASM compile, TinyGo builds of the core and of tinyconsole"
+    desc: "Run the checks: gofmt, go mod tidy -diff, vet, race tests, WASM compile, for the library and the examples; TinyGo builds of the core and of tinyconsole"
     cmds:
       - |
         set -eu
@@ -21,14 +21,91 @@ tasks:
           exit 1
         fi
       - go mod tidy -diff
+      - go -C examples mod tidy -diff
       - go vet ./...
+      - go -C examples vet ./...
       # -race needs cgo, so a C toolchain (cc); the rest stays CGO_ENABLED=0.
       - CGO_ENABLED=1 go test -race -count=1 -timeout 20m ./...
+      - CGO_ENABLED=1 go -C examples test -race -count=1 -timeout 20m ./...
       - GOOS=js GOARCH=wasm go build ./...
+      - GOOS=js GOARCH=wasm go -C examples vet ./...
       - |
         if command -v tinygo >/dev/null; then tinygo build -target wasm -o /dev/null ./internal/tinycheck && tinygo build -target wasm -o /dev/null ./internal/tinycheck/raster ; else echo "ci: tinygo not found, skipping TinyGo build"; fi
 
   test:
-    desc: Run the tests
+    desc: Run the tests of the library, the examples and the guide's code
     cmds:
       - go test -count=1 ./...
+      - go -C examples test -count=1 ./...
+
+  ###############################################################################
+  # The examples: a Go module of their own, so the library does not inherit
+  # their dependencies.
+
+  run-hello:
+    desc: Run the smallest console program, the one in the README
+    cmds:
+      - go -C examples run ./hello
+
+  run-snake:
+    desc: Run the game with a console above it
+    cmds:
+      - go -C examples run ./snake
+
+  screenshots:
+    desc: Redraw docs/images from the snake example (needs ntrecord)
+    cmds:
+      - mkdir -p .task/home
+      - go -C examples build -o ../.task/snake ./snake
+      - ntrecord docs/images/snake.tape
+
+  ###############################################################################
+  # The browser demo: the snake example compiled to WebAssembly, in web/.
+
+  web:build:
+    desc: Compile the browser demo and stage its runtime in web/
+    cmds:
+      - mkdir -p web/demos
+      - GOOS=js GOARCH=wasm go -C examples build -mod=readonly -trimpath -ldflags='-s -w' -o ../web/demos/snake.wasm ./snake
+      - go -C examples tool booba-assets --no-index ../web
+      - cp LICENSE web/LICENSE
+
+  web:check:
+    desc: Check the built page's files and play the WASM demo in Node
+    cmds:
+      - node --check web/site.js
+      - node scripts/check-site.mjs
+      - node scripts/smoke-demo.mjs
+
+  web:serve:
+    desc: Build the browser demo and serve it at http://127.0.0.1:8018
+    deps: [web:build]
+    cmds:
+      - python3 -m http.server 8018 --bind 127.0.0.1 --directory web
+
+  web:site:
+    desc: Build the browser demo with the guide at its /docs/, as Pages serves them (needs hugo, extended)
+    cmds:
+      - task: web:build
+      - task: docs:hugo:build
+        vars: {CLI_ARGS: --destination ../../web/docs}
+
+  ###############################################################################
+  # The guide: a Hugo site in docs/hugo, published at /docs/ of the demo site.
+  # Its theme, hugo-book, is a git submodule (git submodule update --init).
+
+  docs:hugo:serve:
+    desc: Serve the guide while editing it (needs hugo, extended, and the theme submodule)
+    dir: docs/hugo
+    cmds: [hugo serve]
+
+  docs:hugo:build:
+    desc: Build the guide into docs/hugo/public (pass hugo flags after --)
+    dir: docs/hugo
+    cmds: ['hugo --minify {{.CLI_ARGS}}']
+
+  clean:
+    desc: Remove what the tasks generate
+    cmds:
+      - rm -rf .task docs/hugo/public docs/hugo/resources
+      - rm -rf web/demos web/booba web/ntwebterm web/ghostty-web web/wasm_exec.js web/LICENSE web/docs

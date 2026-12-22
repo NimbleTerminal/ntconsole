@@ -1,19 +1,54 @@
 # Working on ntconsole
 
-`ntconsole` (`nimbleterminal.dev/ntconsole`) is an in-game console library.
+`ntconsole` (`nimbleterminal.dev/ntconsole`) is an in-game console library: a prompt, commands and a log that a host program feeds keys and draws. It never reads input or writes to a terminal itself.
+
+## Where things are
+
+| Path | Contents |
+| --- | --- |
+| `model.go` | `Model`: routes keys to the parts below, runs entered lines, builds `Screen` |
+| `editor.go`, `keymap.go`, `key.go` | the prompt's editor, its bindings, and `Key` |
+| `history.go`, `store_*.go` | history and its stores |
+| `command.go`, `invocation.go`, `complete.go` | the registry, argument splitting, completion |
+| `menu.go`, `list.go` | the slash menu and argument popup, and the completion list |
+| `log.go`, `scroll.go` | the scrollback, and scrolling it by the rows drawn |
+| `selection.go` | mouse selection and copy requests |
+| `term.go`, `frame.go`, `text.go` | `Layout`, `RenderTerm`, `Frame`, and `Role`, `Span`, `Line` |
+| `teaconsole/` | the Bubble Tea adapter |
+| `tinyconsole/` | the image renderer and its font (`fonts/`, `internal/bdfgen`) |
+| `remote/` | driving a console from another process (native only) |
+| `internal/tinycheck/` | main packages that exist only for TinyGo to compile |
+| `examples/` | a separate module: `hello`, `snake`, and `guide` (the guide's code, as tests) |
+| `docs/hugo/`, `web/`, `scripts/` | the guide, the browser demo's page, and the demo's checks |
 
 ## Rules
 
 - The core package `ntconsole` imports only the standard library and `github.com/charmbracelet/x/ansi`. No bubbles, lipgloss or clipboard packages.
-- Only `ntconsole/teaconsole` imports bubbletea; only `ntconsole/tinyconsole` imports tinybubbles. Imports never reach outside this module.
+- Only `ntconsole/teaconsole` imports bubbletea; only `ntconsole/tinyconsole` imports tinybubbles. Imports never reach outside this module. `examples/` is a module of its own so that it may.
 - The core is TinyGo-ready: `tinygo build -target wasm -o /dev/null ./internal/tinycheck` passes (TinyGo needs a main package; tinycheck imports the core). No `text/template`, no `reflect`-based encoding, only light `fmt` use.
-- Wrapping and the prompt's horizontal scroll belong to renderers, never to the core.
+- Wrapping and the prompt's horizontal scroll belong to `Layout`, which the renderers share. The `Model`'s text and its `Screen` are never wrapped. The `Model` calls the layout code only to place the mouse and to scroll by rows.
+- One goroutine owns the `Model`. Only `Log` and its writers are safe from others.
 - Every Go file starts with `// Copyright (c) 2026 Neomantra Corp.`. `CGO_ENABLED=0`; `GOOS=js GOARCH=wasm go build ./...` passes.
 - Build tags for history stores: file store `!js && !tinygo`; localStorage store `js`; memory store untagged.
 - Do not copy in code from outside Neomantra Corp.'s own projects.
+- Name example commands and values for a generic game, never for a particular host program.
 
 ## Verification
 
-Run `task ci`: gofmt, `go mod tidy -diff`, vet, race tests, the js/wasm build, and the two TinyGo builds, `./internal/tinycheck` (the core) and `./internal/tinycheck/raster` (tinyconsole with Tiny5 Mono), each `tinygo build -target wasm -o /dev/null`. They are skipped when `tinygo` is not on `PATH`. The race tests run with `CGO_ENABLED=1`, so they need a C toolchain.
+Run `task ci`: gofmt, `go mod tidy -diff`, vet and race tests for the library and `examples/`, the js/wasm build, and the two TinyGo builds, `./internal/tinycheck` (the core) and `./internal/tinycheck/raster` (tinyconsole with Tiny5 Mono), each `tinygo build -target wasm -o /dev/null`. They are skipped when `tinygo` is not on `PATH`. The race tests run with `CGO_ENABLED=1`, so they need a C toolchain.
+
+After changing `examples/snake`, `web/` or `scripts/`, also run `task web:build web:check`, which plays the browser build in Node.
 
 `tinyconsole/tiny5mono_glyphs.go` is generated: after changing `tinyconsole/fonts/Tiny5Mono.bdf` or `tinyconsole/internal/bdfgen`, run `go generate ./tinyconsole` (a test fails while it is stale).
+
+## Documentation
+
+The guide in `docs/hugo/content/guide` is the reference for users. The README introduces and links to it; do not grow a second reference there. A change in behavior updates, in the same commit:
+
+- the guide page that describes it; `keys.md` for a key, `limits.md` for something it cannot do;
+- `CHANGELOG.md`;
+- the doc comments, which are the API reference.
+
+Every ```` ```go ```` block in the README and the guide must also be in `examples/guide/guide_test.go`, `examples/hello` or `examples/snake`, where it is compiled; `TestSnippets` names any that are not. The README's program and the one in `getting-started.md` are `examples/hello/main.go`. Output shown on a page is compared by the tests beside its code.
+
+`task screenshots` redraws `docs/images` with ntrecord when the console's look changes. `task web:site` builds the guide and fails on a broken `relref`; its theme is a submodule (`git submodule update --init`). The site is published by a `v*` tag, or by hand.
