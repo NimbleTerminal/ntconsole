@@ -1,0 +1,34 @@
+# ntconsole - Copyright (c) 2026 Neomantra Corp.
+
+version: '3'
+
+env:
+  GOWORK: 'off' # a standalone module: always its own go.mod
+
+tasks:
+  default:
+    cmds:
+      - task --list
+
+  ci:
+    desc: "Run the checks: gofmt, go mod tidy -diff, vet, race tests, WASM compile, TinyGo builds of the core and of tinyconsole"
+    cmds:
+      - |
+        set -eu
+        files=$(gofmt -l .)
+        if [ -n "$files" ]; then
+          printf '%s\n' "$files"
+          exit 1
+        fi
+      - go mod tidy -diff
+      - go vet ./...
+      # -race needs cgo, so a C toolchain (cc); the rest stays CGO_ENABLED=0.
+      - CGO_ENABLED=1 go test -race -count=1 -timeout 20m ./...
+      - GOOS=js GOARCH=wasm go build ./...
+      - |
+        if command -v tinygo >/dev/null; then tinygo build -target wasm -o /dev/null ./internal/tinycheck && tinygo build -target wasm -o /dev/null ./internal/tinycheck/raster ; else echo "ci: tinygo not found, skipping TinyGo build"; fi
+
+  test:
+    desc: Run the tests
+    cmds:
+      - go test -count=1 ./...

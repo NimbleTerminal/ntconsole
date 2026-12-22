@@ -1,0 +1,4 @@
+# Upstream files, kept byte for byte as downloaded (CRLF line ends, some
+# trailing spaces): skip git's whitespace checks for them.
+Tiny5Mono.bdf -whitespace
+OFL.txt -whitespace
