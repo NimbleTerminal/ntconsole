@@ -68,8 +68,14 @@ func TestFileStoreUnwritablePath(t *testing.T) {
 	if err := s.Append("a"); err == nil {
 		t.Fatal("Append to unwritable path returned nil error")
 	}
+	// A directory cannot be read. (Windows reports the path above as not
+	// found, which is a history with nothing in it yet.)
+	s = NewFileStore(t.TempDir(), 5)
 	if _, err := s.Load(); err == nil {
 		t.Fatal("Load from unreadable path returned nil error")
+	}
+	if err := s.Append("a"); err == nil {
+		t.Fatal("Append to a directory returned nil error")
 	}
 	h, err := NewHistory(5, s)
 	if err == nil || h == nil {
