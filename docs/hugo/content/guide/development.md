@@ -12,9 +12,22 @@ The repository uses [Task](https://taskfile.dev). `task --list` prints every tas
 ```sh
 task ci     # formatting, vet, race tests, the js/wasm build and the TinyGo builds
 task test   # the tests alone
+task lint   # golangci-lint
+task vuln   # known vulnerabilities in the dependencies (needs network)
 ```
 
-`task ci` must pass before a change is committed. The race detector needs a C compiler. The TinyGo builds are skipped when `tinygo` is not installed.
+`task ci` must pass before a change is committed. The race detector needs a C compiler. The TinyGo builds are skipped when `tinygo` is not installed. GitHub runs all of these on every push, `task ci` on Linux, macOS and Windows.
+
+## Fuzzing and benchmarks
+
+```sh
+task fuzz-smoke                             # every fuzz target, 5 seconds each
+task fuzz TARGET=FuzzModel FUZZTIME=5m      # one of them, on every CPU
+task bench                                  # the benchmarks
+task bench BASE=v0.1.0                      # and compared with that commit
+```
+
+The fuzz targets check what this guide promises on input nobody would type: no row is wider than the screen, no control character reaches it, and a completion can always be inserted. The [NimbleTerminal fuzzing fleet](https://fuzz.nimbleterminal.com) is for the long runs. An input that fails is saved under `testdata/fuzz`; commit it with the fix, and the tests run it from then on.
 
 ## The examples
 

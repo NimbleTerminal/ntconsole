@@ -2,7 +2,7 @@
 
 ## Unreleased
 
-Fixed:
+Fixed, all found by the new fuzz targets:
 
 - The log kept the control characters U+0080 to U+009F, one of which (U+009B)
   starts a control sequence in some terminals. It drops them like the others.
@@ -17,6 +17,14 @@ Fixed:
   character before it. It is not drawn.
 - `NewFileStore` ran a new entry into the last one when the file did not end in
   a newline, as after an edit by hand.
+
+Added:
+
+- Fuzz targets for the core, `remote` and `tinyconsole`, and benchmarks:
+  `task fuzz-smoke`, `task fuzz` and `task bench`.
+- A CI workflow: `task ci` on Linux, macOS and Windows, the oldest supported Go,
+  the demo and the guide, `task lint`, `task vuln` and a brief run of each fuzz
+  target.
 
 Adding a line of plain ASCII to the log is about three times as fast.
 

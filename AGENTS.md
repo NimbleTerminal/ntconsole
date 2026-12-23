@@ -35,11 +35,26 @@
 
 ## Verification
 
-Run `task ci`: gofmt, `go mod tidy -diff`, vet and race tests for the library and `examples/`, the js/wasm build, and the two TinyGo builds, `./internal/tinycheck` (the core) and `./internal/tinycheck/raster` (tinyconsole with Tiny5 Mono), each `tinygo build -target wasm -o /dev/null`. They are skipped when `tinygo` is not on `PATH`. The race tests run with `CGO_ENABLED=1`, so they need a C toolchain.
+Run `task ci`: gofmt, `go mod tidy -diff`, vet and race tests for the library and `examples/`, each benchmark once, the js/wasm build, and the two TinyGo builds, `./internal/tinycheck` (the core) and `./internal/tinycheck/raster` (tinyconsole with Tiny5 Mono), each `tinygo build -target wasm -o /dev/null`. They are skipped when `tinygo` is not on `PATH`. The race tests run with `CGO_ENABLED=1`, so they need a C toolchain.
+
+Run `task lint` too (golangci-lint, `.golangci.yml`). `.github/workflows/ci.yml` runs both on every push, with the library's tests on the oldest supported Go, the site build, `task vuln` and `task fuzz-smoke`. Tool versions are pinned in `Taskfile.yml`, TinyGo's in the workflow.
 
 After changing `examples/snake`, `web/` or `scripts/`, also run `task web:build web:check`, which plays the browser build in Node.
 
 `tinyconsole/tiny5mono_glyphs.go` is generated: after changing `tinyconsole/fonts/Tiny5Mono.bdf` or `tinyconsole/internal/bdfgen`, run `go generate ./tinyconsole` (a test fails while it is stale).
+
+### Fuzzing
+
+`FuzzXxx` functions live in `*fuzz_test.go` files, and `go test` runs their seeds. The fleet at fuzz.nimbleterminal.com finds them by name and fuzzes them for the long term, one process on one CPU; `task fuzz-smoke` does the same briefly, and `task fuzz TARGET=FuzzModel` fuzzes one on every CPU.
+
+- A target checks a promise of the documentation, such as "no row is wider than the screen", not only that nothing panics.
+- When one fails, write a unit test that shows the bug plainly, fix it, and commit the input from `testdata/fuzz` or add it to the seeds.
+- A new kind of input or operation joins `FuzzModel`, with a seed that reaches it, written with the `session` and `keys` helpers.
+- After changing the layout, the log, the editor or the protocol, run `task fuzz-smoke`.
+
+### Benchmarks
+
+`task bench BASE=main` times the working tree against a commit, in turns, with today's benchmarks, and prints benchstat's comparison. Use it for a change to drawing, scrolling or the log. Timings from a busy computer mean little; allocations are exact.
 
 ## Documentation
 

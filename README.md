@@ -2,6 +2,7 @@
 
 <p>
     <a href="https://github.com/NimbleTerminal/ntconsole/tags"><img src="https://img.shields.io/github/tag/NimbleTerminal/ntconsole.svg" alt="Latest Release"></a>
+    <a href="https://github.com/NimbleTerminal/ntconsole/actions/workflows/ci.yml"><img src="https://github.com/NimbleTerminal/ntconsole/actions/workflows/ci.yml/badge.svg?branch=main" alt="CI"></a>
     <a href="https://pkg.go.dev/nimbleterminal.dev/ntconsole"><img src="https://pkg.go.dev/badge/nimbleterminal.dev/ntconsole.svg" alt="Go Reference"></a>
     <a href="https://nimbleterminal.github.io/ntconsole/"><img src="https://img.shields.io/badge/demo-WebAssembly-4dd8f0.svg" alt="Live Demo"></a>
     <a href="./LICENSE"><img src="https://img.shields.io/badge/license-MIT-blue.svg" alt="License: MIT"></a>

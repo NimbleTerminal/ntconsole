@@ -1,0 +1,127 @@
+# ntconsole - Copyright (c) 2026 Neomantra Corp.
+name: CI
+
+# Long fuzzing is the fleet's work, at fuzz.nimbleterminal.com. The weekly run
+# is for what changes without a push: new vulnerabilities and new runners.
+on:
+  push:
+    branches: ['**']
+  pull_request:
+  schedule:
+    - cron: '23 6 * * 1'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  check:
+    name: Check (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+          cache-dependency-path: '**/go.sum'
+      - uses: go-task/setup-task@v2
+      - name: Install TinyGo # without it, task ci skips the TinyGo builds
+        if: runner.os == 'Linux'
+        run: |
+          curl -fsSL -o /tmp/tinygo.deb https://github.com/tinygo-org/tinygo/releases/download/v0.45.0/tinygo_0.45.0_amd64.deb
+          echo 'f34269122b1dc0982f80d6a95483cffeecdb661f49e81b4307729dd7a33e96ce  /tmp/tinygo.deb' | sha256sum -c
+          sudo dpkg -i /tmp/tinygo.deb
+          rm /tmp/tinygo.deb
+          tinygo version
+      - run: task ci
+
+  oldest-go:
+    name: Oldest Go
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      GOTOOLCHAIN: local # not the newer one that go.mod asks for
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v7
+        with:
+          go-version: '1.26.x'
+      # The library alone: the examples are a module that needs a newer Go.
+      - run: go vet ./...
+      - run: go test -count=1 ./...
+
+  site:
+    name: Demo and guide
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+          submodules: true # the hugo-book theme for the guide
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+          cache-dependency-path: examples/go.sum
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '24'
+      - uses: go-task/setup-task@v2
+      - uses: peaceiris/actions-hugo@v3
+        with:
+          hugo-version: '0.167.0'
+          extended: true
+      - run: task web:site
+      - run: task web:check
+
+  lint:
+    name: Lint and vulnerabilities
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+          cache-dependency-path: '**/go.sum'
+      - uses: go-task/setup-task@v2
+      - run: task lint
+      - run: task vuln
+        if: ${{ !cancelled() }}
+
+  fuzz:
+    name: Fuzz briefly
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+          cache-dependency-path: '**/go.sum'
+      - uses: go-task/setup-task@v2
+      - run: task fuzz-smoke FUZZTIME=10s
+      - name: Keep the inputs that failed
+        if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: fuzz-failures
+          path: '**/testdata/fuzz'
+          if-no-files-found: ignore

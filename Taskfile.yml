@@ -5,13 +5,21 @@ version: '3'
 env:
   GOWORK: 'off' # a standalone module: always its own go.mod
 
+vars:
+  GOLANGCI_LINT: github.com/golangci/golangci-lint/v2/cmd/golangci-lint@v2.16.0
+  GOVULNCHECK: golang.org/x/vuln/cmd/govulncheck@v1.11.0
+  # Go may spend a minute shrinking each new input it finds, which is all of a
+  # short run; this many tries do.
+  FUZZ_FLAGS: -fuzzminimizetime=100x
+  BENCHSTAT: golang.org/x/perf/cmd/benchstat@v0.0.0-20261009192801-be2c69fb417e
+
 tasks:
   default:
     cmds:
       - task --list
 
   ci:
-    desc: "Run the checks: gofmt, go mod tidy -diff, vet, race tests, WASM compile, for the library and the examples; TinyGo builds of the core and of tinyconsole"
+    desc: "Run the checks: gofmt, go mod tidy -diff, vet, race tests, WASM compile, for the library and the examples; each benchmark once; TinyGo builds of the core and of tinyconsole"
     cmds:
       - |
         set -eu
@@ -27,6 +35,7 @@ tasks:
       # -race needs cgo, so a C toolchain (cc); the rest stays CGO_ENABLED=0.
       - CGO_ENABLED=1 go test -race -count=1 -timeout 20m ./...
       - CGO_ENABLED=1 go -C examples test -race -count=1 -timeout 20m ./...
+      - go test -run '^$' -bench . -benchtime 1x ./...
       - GOOS=js GOARCH=wasm go build ./...
       - GOOS=js GOARCH=wasm go -C examples vet ./...
       - |
@@ -37,6 +46,96 @@ tasks:
     cmds:
       - go test -count=1 ./...
       - go -C examples test -count=1 ./...
+
+  lint:
+    desc: Run golangci-lint (.golangci.yml) on the library and the examples
+    cmds:
+      - go run {{.GOLANGCI_LINT}} run --timeout=5m ./...
+      - go -C examples run {{.GOLANGCI_LINT}} run --timeout=5m --config ../.golangci.yml ./...
+
+  vuln:
+    desc: Check both modules against the Go vulnerability database (needs network)
+    cmds:
+      - go run {{.GOVULNCHECK}} ./...
+      - go -C examples run {{.GOVULNCHECK}} ./...
+
+  bench:
+    desc: 'Run the benchmarks; with BASE=v0.1.0, run them on that commit too, in turns, and compare (vars BENCH, COUNT, BENCHTIME)'
+    silent: true
+    vars:
+      BENCH: '{{.BENCH | default "."}}'
+      COUNT: '{{.COUNT | default "6"}}'
+      BENCHTIME: '{{.BENCHTIME | default "200ms"}}'
+      BASE: '{{.BASE | default ""}}'
+    cmds:
+      - |
+        set -eu
+        root=$PWD
+        out=$PWD/.task/bench
+        rm -rf "$out"
+        mkdir -p "$out"
+        bench() { # DIR NAME
+          if ! (cd "$1" && go test -mod=readonly -run '^$' -bench '{{.BENCH}}' -benchmem -benchtime {{.BENCHTIME}} ./...) >> "$out/$2.txt" 2>&1; then
+            cat "$out/$2.txt" >&2
+            exit 1
+          fi
+        }
+        if [ -n '{{.BASE}}' ]; then
+          # That commit's code, timed by today's benchmarks.
+          mkdir "$out/src"
+          git archive -o "$out/src.tar" '{{.BASE}}'
+          tar -x -f "$out/src.tar" -C "$out/src"
+          for f in $(git ls-files -co --exclude-standard '*bench_test.go'); do cp "$f" "$out/src/$f"; done
+        fi
+        i=0
+        while [ "$i" -lt {{.COUNT}} ]; do
+          i=$((i + 1))
+          echo "bench: round $i of {{.COUNT}}"
+          if [ -n '{{.BASE}}' ]; then bench "$out/src" base; fi
+          bench "$root" new
+        done
+        rm -rf "$out/src" "$out/src.tar"
+        if [ -n '{{.BASE}}' ]; then set -- base.txt new.txt; else set -- new.txt; fi
+        cd "$out"
+        go run {{.BENCHSTAT}} "$@"
+
+  ###############################################################################
+  # Fuzzing. Targets are FuzzXxx functions in *fuzz_test.go files; go test runs
+  # their seeds. The NimbleTerminal fuzzing fleet (fuzz.nimbleterminal.com, run
+  # by ntfuzz) finds them in the repository and fuzzes them continuously;
+  # fuzz-smoke runs them the same way briefly, locally and in CI.
+
+  fuzz-smoke:
+    desc: 'Run every fuzz target for FUZZTIME (default 5s) as the fleet does: one process on one CPU'
+    vars:
+      FUZZTIME: '{{.FUZZTIME | default "5s"}}'
+    cmds:
+      - |
+        set -eu
+        failed=0
+        for dir in $(grep -rl --include='*_test.go' --exclude-dir=.task --exclude-dir=examples '^func Fuzz' . | sed 's|/[^/]*$||' | sort -u); do
+          for target in $(go test -mod=readonly -list '^Fuzz' "$dir" | grep '^Fuzz'); do
+            echo "== $dir $target"
+            GOMAXPROCS=1 go test -mod=readonly -parallel=1 -run='^$' -fuzz="^${target}\$" -fuzztime={{.FUZZTIME}} {{.FUZZ_FLAGS}} "$dir" || failed=1
+          done
+        done
+        exit $failed
+
+  fuzz:
+    desc: 'Fuzz one target harder, on every CPU (TARGET=FuzzModel FUZZTIME=5m)'
+    requires:
+      vars: [TARGET]
+    vars:
+      FUZZTIME: '{{.FUZZTIME | default "5m"}}'
+    cmds:
+      - |
+        set -eu
+        set -- $(grep -rl --include='*_test.go' --exclude-dir=.task --exclude-dir=examples '^func {{.TARGET}}(' . | sed 's|/[^/]*$||' | sort -u)
+        if [ $# -ne 1 ]; then
+          echo "expected one package to define {{.TARGET}}, found: $*" >&2
+          exit 1
+        fi
+        go test -mod=readonly -run='^$' -fuzz='^{{.TARGET}}$' -fuzztime={{.FUZZTIME}} {{.FUZZ_FLAGS}} "$1"
 
   ###############################################################################
   # The examples: a Go module of their own, so the library does not inherit
