@@ -40,6 +40,7 @@ footer {
 }
 
 footer {
+  grid-row: 4;
   border-bottom: 0;
   border-top: 1px solid var(--border);
   color: var(--muted);
@@ -124,7 +125,9 @@ footer {
   cursor: default;
 }
 
+/* Placed by number, since the controls are hidden until there are some. */
 main {
+  grid-row: 3;
   min-height: 0;
   padding: 6px;
 }
@@ -132,6 +135,12 @@ main {
 #terminal {
   width: 100%;
   height: 100%;
+}
+
+/* Until the terminal has loaded, which then says how the game's download goes. */
+#terminal:empty::before {
+  content: "Loading the terminal…";
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
 }
 
 footer a {

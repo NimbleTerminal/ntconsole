@@ -4,8 +4,11 @@ import {
   installRendererHud,
   parseRendererFromURL,
 } from './booba/booba.js';
+import { progressText, withProgress } from './download.js';
 
 const WASM = 'demos/snake.wasm';
+// Its size, which the build records: a server that compresses it gives only the compressed length.
+const SIZE = 'demos/snake.size';
 
 document.getElementById('restart').addEventListener('click', () => window.location.reload());
 
@@ -13,6 +16,23 @@ const status = document.getElementById('status');
 const setStatus = (text) => {
   status.textContent = text;
 };
+
+// download fetches the game, showing its progress in the terminal, which is blank until it starts.
+async function download(terminal) {
+  let shown;
+  const show = (text) => {
+    if (text === shown) return;
+    shown = text;
+    setStatus(text);
+    terminal?.write(`\r\x1b[2K${text}`);
+  };
+  show('Downloading the game…');
+  const [response, total] = await Promise.all([
+    fetch(WASM),
+    fetch(SIZE).then((r) => (r.ok ? r.text() : NaN)).then(Number).catch(() => NaN),
+  ]);
+  return withProgress(response, (received) => show(`Downloading the game… ${progressText(received, total)}`));
+}
 
 async function start() {
   if (typeof Go !== 'function') {
@@ -53,11 +73,17 @@ async function start() {
     });
   }
 
-  setStatus(`Fetching ${WASM}…`);
   const go = new Go();
-  const result = await WebAssembly.instantiateStreaming(fetch(WASM), go.importObject);
+  let result;
+  try {
+    result = await WebAssembly.instantiateStreaming(download(booba.terminal), go.importObject);
+  } catch (err) {
+    booba.terminal?.write(`\r\n${err.message}\r\nRestart tries again.`);
+    throw err;
+  }
 
   setStatus('Starting Go runtime…');
+  booba.terminal?.write('\r\x1b[2K');
   go.run(result.instance).catch((err) => {
     console.error('Go WASM exited with error:', err);
     setStatus(`Exited: ${err.message}`);
@@ -70,4 +96,6 @@ async function start() {
 start().catch((err) => {
   console.error(err);
   setStatus(`Error: ${err.message}`);
+  const container = document.getElementById('terminal');
+  if (!container.hasChildNodes()) container.textContent = `Error: ${err.message}`; // no terminal to write to
 });

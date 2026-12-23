@@ -4,6 +4,7 @@ import path from 'node:path';
 
 import { ActionController } from '../web/booba/actions.js';
 import { encodeKey } from '../web/booba/key_encoder.js';
+import { progressText, withProgress } from '../web/download.js';
 
 const root = path.resolve(import.meta.dirname, '..', 'web');
 const demos = ['snake'];
@@ -12,12 +13,13 @@ const requiredFiles = [
   'index.html',
   'site.css',
   'site.js',
+  'download.js',
   'wasm_exec.js',
   'LICENSE',
   'booba/booba.js',
   'ntwebterm/ntwebterm.js',
   'ntwebterm/ghostty-vt.wasm',
-  ...demos.map((d) => `demos/${d}.wasm`),
+  ...demos.flatMap((d) => [`demos/${d}.wasm`, `demos/${d}.size`]),
 ];
 
 for (const rel of requiredFiles) {
@@ -30,6 +32,8 @@ for (const d of demos) {
   const bytes = await fs.readFile(path.join(root, 'demos', `${d}.wasm`));
   assert.deepEqual([...bytes.subarray(0, 4)], [0x00, 0x61, 0x73, 0x6d], `${d}.wasm missing WASM magic`);
   assert.equal(WebAssembly.validate(bytes), true, `${d}.wasm failed WebAssembly.validate`);
+  const size = Number(await fs.readFile(path.join(root, 'demos', `${d}.size`), 'utf8'));
+  assert.equal(size, bytes.length, `${d}.size is not the size of ${d}.wasm`);
 }
 
 const html = await fs.readFile(path.join(root, 'index.html'), 'utf8');
@@ -95,5 +99,23 @@ ctrl.publish({
 assert.equal(ctrl.canActivate('pause', 0), true, 'expected ActionController action to be activatable');
 assert.equal(ctrl.capture('pause', 0)(), true, 'expected ActionController capture()() to succeed');
 assert.equal(sent, ' ', 'expected space gesture to encode to " "');
+
+// The download reports what has arrived and passes it on unchanged.
+const parts = [new Uint8Array([1, 2, 3]), new Uint8Array([4, 5])];
+const body = new ReadableStream({
+  start(c) {
+    parts.forEach((part) => c.enqueue(part));
+    c.close();
+  },
+});
+const reports = [];
+const counted = withProgress(new Response(body, { headers: { 'Content-Type': 'application/wasm' } }), (n) => reports.push(n));
+assert.equal(counted.headers.get('Content-Type'), 'application/wasm', 'instantiateStreaming needs the content type');
+assert.deepEqual([...new Uint8Array(await counted.arrayBuffer())], [1, 2, 3, 4, 5]);
+assert.deepEqual(reports, [3, 5]);
+assert.throws(() => withProgress(new Response('', { status: 404 }), () => {}), /HTTP 404/);
+assert.equal(progressText(3_400_000, 10_000_000), '34%');
+assert.equal(progressText(11, 10), '100%', 'a size from an older build must not pass 100%');
+assert.equal(progressText(3_400_000, NaN), '3.4 MB', 'without a size, what has arrived');
 
 console.log(`check-site ok: verified ${requiredFiles.length} assets, ${demos.length} WASM demos, and BoobaTerminal bindings`);

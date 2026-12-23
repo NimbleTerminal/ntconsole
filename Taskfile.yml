@@ -67,6 +67,7 @@ tasks:
     cmds:
       - mkdir -p web/demos
       - GOOS=js GOARCH=wasm go -C examples build -mod=readonly -trimpath -ldflags='-s -w' -o ../web/demos/snake.wasm ./snake
+      - wc -c < web/demos/snake.wasm > web/demos/snake.size # for the page's progress
       - go -C examples tool booba-assets --no-index ../web
       - cp LICENSE web/LICENSE
 
@@ -74,6 +75,7 @@ tasks:
     desc: Check the built page's files and play the WASM demo in Node
     cmds:
       - node --check web/site.js
+      - node --check web/download.js
       - node scripts/check-site.mjs
       - node scripts/smoke-demo.mjs
 
