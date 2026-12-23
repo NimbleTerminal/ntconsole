@@ -290,30 +290,33 @@ func TestSlowClientDropped(t *testing.T) {
 	fast := l.client(t)
 	var got sync.WaitGroup
 	got.Add(1)
-	n := 0
+	var n atomic.Int64 // lines the fast client got
 	go func() {
 		defer got.Done()
 		for e := range fast.Events() {
-			if e.Ev == EvLog {
-				n++
-				if n == 3*DefaultHubQueue {
-					return
-				}
+			if e.Ev == EvLog && n.Add(1) == 3*DefaultHubQueue {
+				return
 			}
 		}
 	}()
-	began := time.Now()
+	var publishing time.Duration
 	for i := range 3 * DefaultHubQueue {
+		began := time.Now()
 		h.Log("output", fmt.Sprint(i))
+		publishing += time.Since(began)
 		if i%DefaultHubQueue == 0 {
-			time.Sleep(20 * time.Millisecond) // the fast reader keeps up
+			// The fast client reads all of it, however slow the machine: the
+			// lines until the next wait are as many as its queue holds.
+			for wait := time.Now(); n.Load() <= int64(i) && time.Since(wait) < 5*time.Second; {
+				time.Sleep(time.Millisecond)
+			}
 		}
 	}
-	if d := time.Since(began); d > 2*time.Second {
-		t.Errorf("publishing took %v", d)
+	if publishing > 2*time.Second {
+		t.Errorf("publishing took %v", publishing)
 	}
 	got.Wait()
-	if n != 3*DefaultHubQueue {
+	if n := n.Load(); n != 3*DefaultHubQueue {
 		t.Errorf("the fast client got %d lines", n)
 	}
 	_ = slow.SetReadDeadline(time.Now().Add(5 * time.Second))
