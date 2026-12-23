@@ -1,6 +1,6 @@
 # `ntconsole` CHANGELOG
 
-## v0.1.0 (unreleased)
+## v0.1.0 (2026-12-23)
 
 - First release. An in-game console:
   a line editor with a kill ring, history with reverse search and prefix walk,
