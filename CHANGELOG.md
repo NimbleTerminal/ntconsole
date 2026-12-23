@@ -1,6 +1,6 @@
 # `ntconsole` CHANGELOG
 
-## Unreleased
+## v0.1.1 (2026-12-23)
 
 Fixed, all found by the new fuzz targets:
 
