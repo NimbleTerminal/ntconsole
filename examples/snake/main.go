@@ -354,8 +354,10 @@ func (a *app) help() bubblehelp.Description {
 
 type helpKeys []key.Binding
 
-func (k helpKeys) ShortHelp() []key.Binding  { return k }
-func (k helpKeys) FullHelp() [][]key.Binding { return [][]key.Binding{k} }
+func (k helpKeys) ShortHelp() []key.Binding { return k }
+
+// FullHelp is what a More button would add, and there is no more.
+func (k helpKeys) FullHelp() [][]key.Binding { return nil }
 
 func run() error {
 	a := newApp(uint64(time.Now().UnixNano()), historyStore())

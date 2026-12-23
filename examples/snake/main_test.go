@@ -12,6 +12,7 @@ import (
 	tea "charm.land/bubbletea/v2"
 	"github.com/charmbracelet/x/ansi"
 
+	"nimbleterminal.dev/booba/actions/bubblehelp"
 	"nimbleterminal.dev/ntconsole"
 	"nimbleterminal.dev/ntconsole/teaconsole"
 )
@@ -383,6 +384,22 @@ func TestTheStatusLineSaysHowToSwap(t *testing.T) {
 		rows := strings.Split(ansi.Strip(a.View().Content), "\n")
 		if last := rows[len(rows)-1]; !strings.Contains(last, "shift+tab") {
 			t.Errorf("typing %v, status = %q", a.typing, last)
+		}
+		swap(a)
+	}
+}
+
+// The page has a More button if there is a full list, so there is none: every
+// button is already in the short one.
+func TestThePageShowsEveryButtonWithoutMore(t *testing.T) {
+	a := newTestApp(t)
+	for _, want := range []int{5, 9} { // the console's, then the game's
+		s, skipped, err := bubblehelp.Snapshot(a.help().Keys, "test", "test", 1, bubblehelp.Options{})
+		if err != nil || len(skipped) > 0 {
+			t.Fatalf("err %v, skipped %v", err, skipped)
+		}
+		if len(s.Actions) != want || len(s.Short) != want || len(s.Full) != 0 {
+			t.Errorf("%d actions, %d short, %d full groups; want %d, %d, 0", len(s.Actions), len(s.Short), len(s.Full), want, want)
 		}
 		swap(a)
 	}

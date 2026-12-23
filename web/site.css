@@ -40,7 +40,6 @@ footer {
 }
 
 footer {
-  grid-row: 4;
   border-bottom: 0;
   border-top: 1px solid var(--border);
   color: var(--muted);
@@ -94,14 +93,12 @@ footer {
   font-size: 12px;
 }
 
+/* As high as a row of buttons before there are any, so the terminal opens at the size it keeps. */
 #controls {
+  min-height: 45px;
   padding: 6px 14px;
   background: var(--panel);
   border-bottom: 1px solid var(--border);
-}
-
-#controls:empty {
-  display: none;
 }
 
 .booba-action {
@@ -125,9 +122,7 @@ footer {
   cursor: default;
 }
 
-/* Placed by number, since the controls are hidden until there are some. */
 main {
-  grid-row: 3;
   min-height: 0;
   padding: 6px;
 }
