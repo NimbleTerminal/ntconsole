@@ -132,9 +132,10 @@ func wordStart(s string) int {
 				inWord = true
 				start = i
 			}
-			if c == '\\' {
+			switch c {
+			case '\\':
 				esc = true
-			} else if c == '\'' || c == '"' {
+			case '\'', '"':
 				quote = c
 			}
 		}

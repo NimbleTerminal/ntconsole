@@ -11,7 +11,7 @@ Everything the console shows above the prompt is its log, `con.Log`: what was ty
 
 Write to `ctx.Out`. It is an `io.Writer`, so `fmt.Fprintf` and anything else that takes a writer will do. `ctx.Err` is the same in the error color, though returning an error is usually simpler.
 
-Text only: colors and other control sequences are removed, so output cannot disturb the screen. The [theme]({{< relref "drawing#colors" >}}) colors each kind of line.
+Text only: colors and other control sequences are removed, and a byte that is not UTF-8 becomes `�`, so output cannot disturb the screen. The [theme]({{< relref "drawing#colors" >}}) colors each kind of line.
 
 | Kind | Is | Drawn |
 | --- | --- | --- |

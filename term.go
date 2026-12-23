@@ -5,9 +5,8 @@ package ntconsole
 import (
 	"strconv"
 	"strings"
+	"unicode"
 	"unicode/utf8"
-
-	"github.com/charmbracelet/x/ansi"
 )
 
 // Color is an optional ANSI 256-color palette index. The zero Color is unset
@@ -104,38 +103,39 @@ const moreBelow = "-- more below --"
 
 // cell is one grapheme of a rendered row.
 type cell struct {
-	g    string
-	w    int // display width in cells
-	role Role
-	off  int // byte offset of g in the line's text
+	g   string
+	w   int // display width in cells
+	off int // byte offset of g in the line's text
+	n   int // bytes of the text g stands for
 	// rep marks a cell of a line's mark drawn again at the start of a row
 	// the line wrapped onto: not part of the row's text for selection.
-	rep bool
+	rep  bool
+	role Role
 }
 
 // cellsOf splits l into graphemes with their display widths. Tabs become a
-// space and other control characters are dropped, so no row depends on how
-// a terminal expands them.
+// space, other control characters are dropped and bytes that are not UTF-8
+// become U+FFFD, so no row depends on what a terminal makes of them.
 func cellsOf(l Line) []cell {
 	var cells []cell
 	off := 0
 	for _, sp := range l {
 		s, o := sp.Text, off
 		for s != "" {
-			g, w := ansi.FirstGraphemeCluster(s, ansi.GraphemeWidth)
-			if g == "" { // defensive: never loop forever
-				g, w = s[:1], 0
-			}
-			s = s[len(g):]
+			g, w := firstGrapheme(s)
+			n := len(g)
+			s = s[n:]
 			at := o
-			o += len(g)
-			if r, n := utf8.DecodeRuneInString(g); n == len(g) && (r < 0x20 || r == 0x7f || (r >= 0x80 && r <= 0x9f)) {
-				if r != '\t' {
-					continue
-				}
+			o += n
+			switch r, _ := utf8.DecodeRuneInString(g); {
+			case r == '\t':
 				g, w = " ", 1
+			case unicode.IsControl(r): // \r\n too, which is one grapheme
+				continue
+			case r == utf8.RuneError:
+				g, w = "\uFFFD", 1
 			}
-			cells = append(cells, cell{g: g, w: w, role: sp.Role, off: at})
+			cells = append(cells, cell{g: g, w: w, role: sp.Role, off: at, n: n})
 		}
 		off += len(sp.Text)
 	}
@@ -171,7 +171,9 @@ func truncCells(cs []cell, w int) []cell {
 	return cs
 }
 
-// lineOfCells joins cells back into a Line, merging runs of one role.
+// lineOfCells joins cells back into a Line, merging runs of one role. A
+// grapheme with no width is left out: it has nothing of its own to show, and
+// would join the one drawn before it.
 func lineOfCells(cs []cell) Line {
 	var l Line
 	var b strings.Builder
@@ -185,7 +187,9 @@ func lineOfCells(cs []cell) Line {
 		if i > 0 && c.role != cs[i-1].role {
 			flush(cs[i-1].role)
 		}
-		b.WriteString(c.g)
+		if c.w > 0 {
+			b.WriteString(c.g)
+		}
 	}
 	if len(cs) > 0 {
 		flush(cs[len(cs)-1].role)
@@ -281,7 +285,7 @@ func promptCells(s Screen, w int) []cell {
 	cs := cellsOf(s.Prompt)
 	ci := len(cs)
 	for i, c := range cs {
-		if c.off+len(c.g) > s.Cursor {
+		if c.off+c.n > s.Cursor {
 			ci = i
 			break
 		}

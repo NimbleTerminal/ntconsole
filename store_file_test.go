@@ -76,3 +76,22 @@ func TestFileStoreUnwritablePath(t *testing.T) {
 		t.Fatalf("NewHistory = (%v,%v), want usable history and error", h, err)
 	}
 }
+
+// A file whose last line was left without its newline, by hand or by a write
+// cut short, does not run it into the next entry.
+func TestFileStoreAppendsToAnUnfinishedLine(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "hist")
+	if err := os.WriteFile(path, []byte("one\ntwo"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	s := NewFileStore(path, 0)
+	for _, e := range []string{"three", "four"} {
+		if err := s.Append(e); err != nil {
+			t.Fatal(err)
+		}
+	}
+	got, err := os.ReadFile(path)
+	if want := "one\ntwo\nthree\nfour\n"; err != nil || string(got) != want {
+		t.Errorf("file = %q, %v; want %q", got, err, want)
+	}
+}

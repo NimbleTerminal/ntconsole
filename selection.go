@@ -7,8 +7,6 @@ import (
 	"time"
 	"unicode"
 	"unicode/utf8"
-
-	"github.com/charmbracelet/x/ansi"
 )
 
 // MouseAction is what a [Mouse] event did.
@@ -44,16 +42,10 @@ const (
 	wheelStep = 3
 )
 
-// selPos is a place in the log's logical text: a line's id (see
-// Log.textAt) and a byte offset into its text.
-type selPos struct{ line, off int }
-
-// selSpan is the bytes [a, b) of one line's text: the grapheme, word or line
-// a press or a drag landed on (a == b past the end of a row's text).
+// selSpan is the bytes [a, b) of the text of one line, by its id (see
+// Log.textAt): the grapheme, word or line a press or a drag landed on
+// (a == b past the end of a row's text).
 type selSpan struct{ line, a, b int }
-
-func (s selSpan) start() selPos { return selPos{s.line, s.a} }
-func (s selSpan) end() selPos   { return selPos{s.line, s.b} }
 
 // selection is the mouse selection over the log. Its anchors are logical
 // (a line's id and a byte offset into its text), not screen rows, so it
@@ -72,8 +64,8 @@ type selection struct {
 	clicks       int
 }
 
-// ordPos is a selPos placed in the log's drawing order: the line's index
-// in Log.order.
+// ordPos is an end of a selSpan placed in the log's drawing order: the
+// line's index in Log.order and a byte offset into its text.
 type ordPos struct{ idx, off int }
 
 func (p ordPos) less(q ordPos) bool { return p.idx < q.idx || p.idx == q.idx && p.off < q.off }
@@ -174,7 +166,7 @@ func hitAt(s Screen, w, h int, f *Frame, x, y int) (selSpan, hitWhere) {
 			if c.rep { // a repeated mark: the row's text starts after it
 				return rowStart(s, rows, cy), hitLog
 			}
-			return selSpan{line: s.lineID(r.line), a: c.off, b: c.off + len(c.g)}, hitLog
+			return selSpan{line: s.lineID(r.line), a: c.off, b: c.off + c.n}, hitLog
 		}
 		at += c.w
 	}
@@ -218,7 +210,7 @@ func rowEnd(s Screen, rows []logRow, i int) selSpan {
 	off := 0
 	if n := len(r.cells); n > 0 {
 		c := r.cells[n-1]
-		off = c.off + len(c.g)
+		off = c.off + c.n
 	} else if i > 0 && rows[i-1].line == r.line {
 		off = len(s.Log[r.line].Text())
 	}
@@ -337,10 +329,7 @@ func (m *Model) wordAt(sp selSpan) selSpan {
 	var gs []g
 	at := -1
 	for off, rest := 0, text; rest != ""; {
-		cl, _ := ansi.FirstGraphemeCluster(rest, ansi.GraphemeWidth)
-		if cl == "" {
-			cl = rest[:1]
-		}
+		cl, _ := firstGrapheme(rest)
 		if off <= sp.a && sp.a < off+len(cl) {
 			at = len(gs)
 		}

@@ -64,11 +64,15 @@ func (f *fileStore) Append(entry string) error {
 		}
 		f.count = len(lines)
 	}
-	fh, err := os.OpenFile(f.path, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o644)
+	fh, err := os.OpenFile(f.path, os.O_APPEND|os.O_CREATE|os.O_RDWR, 0o644)
 	if err != nil {
 		return err
 	}
-	_, werr := fh.WriteString(entry + "\n")
+	line := entry + "\n"
+	if unfinished(fh) {
+		line = "\n" + line
+	}
+	_, werr := fh.WriteString(line)
 	if cerr := fh.Close(); werr == nil {
 		werr = cerr
 	}
@@ -80,6 +84,18 @@ func (f *fileStore) Append(entry string) error {
 		return f.compact()
 	}
 	return nil
+}
+
+// unfinished reports whether the file's last line has no newline: it was
+// edited by hand, or a write was cut short.
+func unfinished(fh *os.File) bool {
+	info, err := fh.Stat()
+	if err != nil || info.Size() == 0 {
+		return false
+	}
+	var last [1]byte
+	_, err = fh.ReadAt(last[:], info.Size()-1)
+	return err == nil && last[0] != '\n'
 }
 
 // compact rewrites the file to its newest max entries, via a temp file and

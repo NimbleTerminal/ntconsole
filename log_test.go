@@ -9,6 +9,8 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"unicode"
+	"unicode/utf8"
 )
 
 func logTexts(l *Log) []string {
@@ -233,7 +235,7 @@ func TestLogConcurrent(t *testing.T) {
 		wg.Add(1)
 		go func(g int) {
 			defer wg.Done()
-			var w io.Writer = l.Writer(Kind(g % 4))
+			w := l.Writer(Kind(g % 4))
 			for i := 0; i < 200; i++ {
 				fmt.Fprintf(w, "g%d line %d\n", g, i)
 				if i%50 == 0 {
@@ -452,5 +454,25 @@ func TestLogObserve(t *testing.T) {
 	}
 	if KindEcho.String() != "echo" || Kind(9).String() != "kind(9)" {
 		t.Errorf("kind names %q %q", KindEcho, Kind(9))
+	}
+}
+
+// U+0080 to U+009F are control characters too: U+009B alone starts a control
+// sequence.
+func TestLogDropsC1Controls(t *testing.T) {
+	l := NewLog(0)
+	l.Add(KindOutput, "a\u009b31mb\u0085c\té")
+	if got, want := l.Entries()[0].Text, "a31mbc é"; got != want {
+		t.Errorf("got %q, want %q", got, want)
+	}
+}
+
+// The log's text is UTF-8 whatever is written, so taking a control character
+// out never joins the bytes around it into another.
+func TestLogTextIsUTF8(t *testing.T) {
+	l := NewLog(0)
+	l.Add(KindOutput, "a\xc2\x01\x9bb")
+	if got := l.Entries()[0].Text; !utf8.ValidString(got) || strings.IndexFunc(got, unicode.IsControl) >= 0 {
+		t.Errorf("got %q", got)
 	}
 }

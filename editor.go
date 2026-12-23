@@ -6,8 +6,6 @@ import (
 	"strings"
 	"unicode"
 	"unicode/utf8"
-
-	"github.com/charmbracelet/x/ansi"
 )
 
 // killRingSize is the most entries the kill ring keeps.
@@ -335,14 +333,12 @@ func oneLine(s string) string {
 	return strings.Join(strings.FieldsFunc(s, func(r rune) bool { return r == '\r' || r == '\n' }), " ")
 }
 
-// splitGraphemes splits s into grapheme clusters.
+// splitGraphemes splits s into grapheme clusters, a byte that is not UTF-8
+// being one.
 func splitGraphemes(s string) []string {
 	var gs []string
 	for s != "" {
-		g, _ := ansi.FirstGraphemeCluster(s, ansi.GraphemeWidth)
-		if g == "" { // defensive: never loop forever
-			g = s[:1]
-		}
+		g, _ := firstGrapheme(s)
 		gs = append(gs, g)
 		s = s[len(g):]
 	}

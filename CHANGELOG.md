@@ -1,5 +1,25 @@
 # `ntconsole` CHANGELOG
 
+## Unreleased
+
+Fixed:
+
+- The log kept the control characters U+0080 to U+009F, one of which (U+009B)
+  starts a control sequence in some terminals. It drops them like the others.
+- A byte that is not UTF-8 took the character after it with it, a control
+  character included, so a row could be drawn wider than the screen or disturb
+  it. Such a byte is now a character of its own, drawn as `�`, and the log's
+  text is always UTF-8.
+- A line break in text drawn outside the log, such as a completion's note, was
+  drawn as one.
+- A zero-width character with nothing before it to join, such as a combining
+  accent at the start of a line, joined the frame's edge or widened the
+  character before it. It is not drawn.
+- `NewFileStore` ran a new entry into the last one when the file did not end in
+  a newline, as after an edit by hand.
+
+Adding a line of plain ASCII to the log is about three times as fast.
+
 ## v0.1.0 (2026-12-23)
 
 - First release. An in-game console:

@@ -277,3 +277,18 @@ func TestBindingMatches(t *testing.T) {
 		t.Fatal("empty binding matches")
 	}
 }
+
+// A byte that is not UTF-8 is a character of its own.
+func TestEditorInvalidUTF8(t *testing.T) {
+	e := NewEditor()
+	e.SetValue("a\xc5b\xe6\xff")
+	if e.Cursor() != 5 {
+		t.Errorf("%d characters, want 5", e.Cursor())
+	}
+	e.Update(Key{Code: KeyLeft})
+	e.Update(Key{Code: KeyLeft})
+	e.Update(Key{Code: KeyBackspace})
+	if got, want := e.Value(), "a\xc5\xe6\xff"; got != want {
+		t.Errorf("got %q, want %q", got, want)
+	}
+}

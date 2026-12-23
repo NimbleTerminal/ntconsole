@@ -9,6 +9,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"unicode"
 
 	"github.com/charmbracelet/x/ansi"
 )
@@ -117,36 +118,29 @@ func (l *Log) signal() {
 }
 
 // sanitize removes every control sequence (SGR included), \r and the other
-// control characters from one line, except that a tab becomes one space.
-// Colour comes only from roles.
+// control characters (C0, DEL and C1) from one line, except that a tab
+// becomes one space. Colour comes only from roles. A byte that is not UTF-8
+// becomes U+FFFD, or taking a control character out could join two of them
+// into another.
 func sanitize(s string) string {
-	s = ansi.Strip(s)
-	clean := true
-	for i := 0; i < len(s); i++ {
-		if c := s[i]; c < 0x20 || c == 0x7f {
-			clean = false
-			break
+	if strings.IndexFunc(s, func(r rune) bool { return r < ' ' || r > '~' }) < 0 {
+		return strings.Clone(s) // not a part of a text that the log would then hold
+	}
+	return strings.Map(func(r rune) rune {
+		switch {
+		case r == '\t':
+			return ' '
+		case unicode.IsControl(r):
+			return -1
 		}
-	}
-	if clean {
-		return s
-	}
-	var b strings.Builder
-	b.Grow(len(s))
-	for i := 0; i < len(s); i++ {
-		switch c := s[i]; {
-		case c == '\t':
-			b.WriteByte(' ')
-		case c >= 0x20 && c != 0x7f:
-			b.WriteByte(c)
-		}
-	}
-	return b.String()
+		return r
+	}, ansi.Strip(s))
 }
 
 // Add appends text as one entry per line. Newlines split entries, a single
 // trailing newline does not add an empty one, a tab becomes a space, and
-// control sequences, \r and other control characters are stripped.
+// control sequences, \r and other control characters are stripped. The log's
+// text is always UTF-8: other bytes are dropped or become U+FFFD.
 func (l *Log) Add(kind Kind, text string) { l.AddMarked(kind, "", text) }
 
 // AddMarked is Add with each line starting with mark, which renderers draw

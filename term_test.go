@@ -261,7 +261,7 @@ func TestRenderTermWrap(t *testing.T) {
 	}
 	s.Log = log("\u200b \u6f22\u6f22\u6f22")
 	got = rows(RenderTerm(s, 3, 5, plain))
-	if want := []string{"\u200b", "\u6f22", "\u6f22", "\u6f22", "> "}; strings.Join(got, "|") != strings.Join(want, "|") {
+	if want := []string{"", "\u6f22", "\u6f22", "\u6f22", "> "}; strings.Join(got, "|") != strings.Join(want, "|") {
 		t.Errorf("zero-width wrap = %q, want %q", got, want)
 	}
 	// Older lines are cut off at the top; the newest sit just above the prompt.
@@ -471,5 +471,33 @@ func TestRenderTermMenuHeight(t *testing.T) {
 				}
 			}
 		}
+	}
+}
+
+// A line break in text from the host, such as a completion's note, is not
+// drawn: \r\n is one grapheme, of two control characters.
+func TestLayoutDropsLineBreaks(t *testing.T) {
+	s := Screen{Following: true, List: []Line{{{Text: "a\r\nb\nc\rd"}}}, Prompt: Line{{Text: "> "}}}
+	if got, want := RenderTerm(s, 20, 3, TermTheme{}), "\nabcd\n> "; got != want {
+		t.Errorf("got %q, want %q", got, want)
+	}
+}
+
+// A byte that is not UTF-8 is drawn as U+FFFD in a cell of its own: it does
+// not take the character after it, a control character included, with it.
+func TestLayoutOfInvalidUTF8(t *testing.T) {
+	s := Screen{Following: true, Log: []Line{{{Text: "\xc3 a\xe6\x1b[31m\xf0\x9f"}}}, Prompt: Line{{Text: "\xe6\x11"}}, Cursor: 9}
+	if got, want := RenderTerm(s, 20, 2, TermTheme{}), "\uFFFD a\uFFFD[31m\uFFFD\uFFFD\n\uFFFD "; got != want {
+		t.Errorf("got %q, want %q", got, want)
+	}
+}
+
+// A zero-width character with no character to join (it starts the line, or
+// follows a control character) is not drawn: it would join the frame's edge,
+// or turn the character before it into a wider one.
+func TestLayoutDropsLoneZeroWidths(t *testing.T) {
+	s := Screen{Following: true, Log: []Line{{{Text: "\u0301ab☺\x01\ufe0fc\u202ed e\u0301"}}}, Prompt: Line{{Text: "> "}}}
+	if got, want := RenderTerm(s, 20, 2, TermTheme{}), "ab☺cd e\u0301\n> "; got != want {
+		t.Errorf("got %q, want %q", got, want)
 	}
 }
