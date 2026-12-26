@@ -89,6 +89,7 @@ type rowCache struct{ lines map[place]*wrapped }
 type wrapped struct {
 	w, gen int
 	text   string // of an unfinished line of the log, which has no gen
+	mark   int    // the bytes at its start that are drawn on every row
 	rows   []span
 	used   bool // since the last sweep
 }
@@ -310,8 +311,12 @@ func (v view) wrap(p place) *wrapped {
 		return l
 	}
 	l = &wrapped{w: v.w, gen: ln.gen, text: text, used: true}
+	all, room := lineCells(nil, ln.line, 0, math.MaxInt), v.w-v.inset(p)
+	if n := cells.Mark(all, ln.mark, room); n > 0 {
+		l.mark = all[n-1].Off + all[n-1].N
+	}
 	end := 0
-	for _, cs := range cells.WrapMarked(lineCells(nil, ln.line, 0, math.MaxInt), ln.mark, v.w-v.inset(p)) {
+	for _, cs := range cells.WrapMarked(all, ln.mark, room) {
 		r := span{end, end}
 		if cs = cells.SkipRep(cs); len(cs) > 0 {
 			c := cs[len(cs)-1]
@@ -366,10 +371,13 @@ func (v view) row(p place, i int) row {
 	}
 	l, ln, in := v.wrap(p), v.line(p), v.inset(p)
 	s := l.rows[i]
-	cs := make([]cells.Cell, 0, in+ln.mark+s.b-s.a)
+	cs := make([]cells.Cell, 0, in+l.mark+s.b-s.a)
 	cs = rep(append(cs, cells.Spaces(in)...))
-	if ln.mark > 0 && i > 0 {
-		if mark := lineCells(nil, ln.line, 0, ln.mark); cells.Width(mark) < v.w-in {
+	room := v.w - in
+	if l.mark > 0 {
+		mark := lineCells(nil, ln.line, 0, l.mark)
+		room -= cells.Width(mark)
+		if i > 0 {
 			cs = append(cs, rep(mark)...)
 		}
 	}
@@ -377,7 +385,7 @@ func (v view) row(p place, i int) row {
 	cs = lineCells(cs, ln.line, s.a, s.b)
 	keep := cs[:n]
 	for _, c := range cs[n:] {
-		if c.W <= v.w-in { // the wrapping dropped the wider ones too
+		if c.W <= room || c.Off < l.mark { // the wrapping dropped the others too
 			keep = append(keep, c)
 		}
 	}

@@ -649,6 +649,25 @@ func TestMarkOnEmptiedText(t *testing.T) {
 	wantMarked(t, c, "before")
 }
 
+// Lines selected with the keys whose text a program takes away are not
+// selected any more, and what is marked is their block.
+func TestSelectedLinesEmptied(t *testing.T) {
+	c := newCon(t, 40, 8)
+	b := c.Feed.Add(Info{})
+	fmt.Fprintln(b, "one\ntwo")
+	press(c, "ctrl+o", "shift+down")
+	if !c.HasSelection() {
+		t.Fatal("nothing is selected")
+	}
+	b.Replace()
+	wantMarked(t, c, "")
+	if got, ok := c.Marked(); got != b || !ok || c.HasSelection() {
+		t.Errorf("marked %v, %v; selected %v", got, ok, c.HasSelection())
+	}
+	fmt.Fprintln(b, "three")
+	wantMarked(t, c, "three")
+}
+
 // A blank line that is marked can be seen.
 func TestMarkedBlankLine(t *testing.T) {
 	c := newCon(t, 40, 8)

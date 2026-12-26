@@ -487,3 +487,37 @@ func TestCache(t *testing.T) {
 		t.Errorf("%d lines kept after a frame that drew none", n)
 	}
 }
+
+// A character too wide for what a mark leaves is dropped, as the core drops
+// it, and the row still fits.
+func TestWideCharacterBesideMark(t *testing.T) {
+	likeCore(t, 3, "本a", "⇢ a")
+}
+
+// Text can begin with a character that joins the mark's last one, and makes it
+// wider. The two are then the mark, here one too wide to stand on each row.
+func TestCharacterJoinsMark(t *testing.T) {
+	likeCore(t, 3, "\ufe0f  d", "⇢ \ufe0f", " d")
+	likeCore(t, 4, "\ufe0fab", "⇢ \ufe0fa", "⇢ \ufe0fb")
+}
+
+// likeCore checks the rows of a line from elsewhere, and that they are drawn as
+// the core draws them.
+func likeCore(t *testing.T, w int, text string, want ...string) {
+	t.Helper()
+	c := newCon(t, w, 6)
+	c.Log.AddMarked(ntconsole.KindRemote, "⇢ ", text)
+	var got []string
+	for _, l := range c.Screen().Log {
+		got = append(got, l.Text())
+	}
+	if !slices.Equal(got, want) {
+		t.Errorf("%q in %d cells is %q, want %q", text, w, got, want)
+	}
+	core := ntconsole.Layout(c.Model.Screen(), w, 6)
+	for y, got := range rows(c) {
+		if w := strings.TrimRight(core[y].Text(), " "); got != w {
+			t.Errorf("row %d is %q, the core draws %q", y, got, w)
+		}
+	}
+}

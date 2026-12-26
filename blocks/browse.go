@@ -170,7 +170,7 @@ func (v view) prevStop(at place) (place, bool) {
 // is empty for now.
 func (c *Console) markRows(v view) (first, last rowAt, ok bool) {
 	p := c.mark.at
-	if c.sel.on {
+	if _, _, on := c.selected(v); on {
 		p, _ = v.resolve(c.sel.head.at)
 	} else if b := v.feed.at(p.block); p.line == lineTitle && !b.titled {
 		if len(b.text) == 0 {

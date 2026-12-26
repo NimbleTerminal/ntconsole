@@ -1,0 +1,423 @@
+// Copyright (c) 2026 Neomantra Corp.
+
+package blocks
+
+import (
+	"errors"
+	"fmt"
+	"io"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+	"unicode"
+	"unicode/utf8"
+
+	"github.com/charmbracelet/x/ansi"
+
+	"nimbleterminal.dev/ntconsole"
+	"nimbleterminal.dev/ntconsole/internal/cells"
+)
+
+// feed turns fuzz bytes into choices, as the core's targets do.
+type feed struct{ b []byte }
+
+func (d *feed) next() int {
+	if len(d.b) == 0 {
+		return 0
+	}
+	c := d.b[0]
+	d.b = d.b[1:]
+	return int(c)
+}
+
+const maxText = 47
+
+func (d *feed) text() string {
+	n := min(d.next()%(maxText+1), len(d.b))
+	s := string(d.b[:n])
+	d.b = d.b[n:]
+	return s
+}
+
+// key is a named key, a ctrl chord, alt+up, typed text or a paste.
+func (d *feed) key() ntconsole.Key {
+	switch d.next() % 6 {
+	case 0, 1:
+		return ntconsole.Key{Code: ntconsole.KeyEnter - rune(d.next()%13), Mod: [...]ntconsole.Mod{0, 0, 0, ntconsole.ModShift, ntconsole.ModCtrl}[d.next()%5]}
+	case 2:
+		return ntconsole.Key{Code: rune('a' + d.next()%26), Mod: ntconsole.ModCtrl}
+	case 3:
+		return ntconsole.Key{Code: ntconsole.KeyUp, Mod: ntconsole.ModAlt}
+	case 4:
+		s := d.text()
+		r, _ := utf8.DecodeRuneInString(s)
+		return ntconsole.Key{Code: r, Text: s}
+	}
+	return ntconsole.Key{Paste: true, Text: d.text()}
+}
+
+func (d *feed) info() Info {
+	i := Info{Title: d.text(), Note: d.text()}
+	b := d.next()
+	i.State, i.Open, i.Role = State(b%8), b&8 != 0, ntconsole.Role(b>>4)
+	if i.Role == ntconsole.RoleCursor { // a program that asks for a second cursor gets one
+		i.Role = ntconsole.RoleNormal
+	}
+	return i
+}
+
+func (d *feed) lines() (ls []ntconsole.Line) {
+	for range d.next() % 5 {
+		ls = append(ls, ntconsole.Line{{Text: d.text(), Role: ntconsole.RoleAccent}, {Text: d.text()}})
+	}
+	return ls
+}
+
+// session writes the bytes that FuzzConsole reads, for seeds.
+type session []byte
+
+func lenText(s string) []byte {
+	if len(s) > maxText {
+		panic(fmt.Sprintf("a seed's text of %d bytes would be read as other operations", len(s)))
+	}
+	return append([]byte{byte(len(s))}, s...)
+}
+
+// keys presses keys by name; anything longer than a name is typed.
+func (b session) keys(names ...string) session {
+	for _, n := range names {
+		k := key(n)
+		mod := byte(slices.Index([]ntconsole.Mod{0, 1 << 7, 1 << 6, ntconsole.ModShift, ntconsole.ModCtrl}, k.Mod))
+		switch _, named := codes[n[strings.LastIndex(n, "+")+1:]]; {
+		case n == "alt+up":
+			b = append(b, 0, 3)
+		case named:
+			b = append(b, 0, 0, byte(ntconsole.KeyEnter-k.Code), mod)
+		case k.Mod == ntconsole.ModCtrl:
+			b = append(b, 0, 2, byte(k.Code-'a'))
+		default:
+			b = append(append(b, 0, 4), lenText(n)...)
+		}
+	}
+	return b
+}
+
+// mouse is an event ms after the last one.
+func (b session) mouse(a ntconsole.MouseAction, x, y, ms int) session {
+	return append(b, 2, byte(ms/4), byte(a), byte(x+2), byte(y+2))
+}
+func (b session) log(k ntconsole.Kind, s string) session {
+	return append(append(b, 3, byte(k)), lenText(s)...)
+}
+func (b session) write(s string) session        { return append(append(b, 4, 0), lenText(s)...) }
+func (b session) size(w, h int) session         { return append(b, 5, byte(w), byte(h), 0) }
+func (b session) run(line string) session       { return append(append(b, 6), lenText(line)...) }
+func (b session) detail(d Detail) session       { return append(b, 14, byte(d)) }
+func (b session) taken() session                { return append(b, 7) }
+func (b session) clear() session                { return append(b, 15, 0) }
+func (b session) open(i int, open byte) session { return append(b, 13, byte(i), open) }
+
+func (b session) add(title, note string, s State, open bool) session {
+	return append(b, 8).info(title, note, s, open)
+}
+func (b session) update(i int, title, note string, s State) session {
+	return append(b, 12, byte(i)).info(title, note, s, false)
+}
+func (b session) info(title, note string, s State, open bool) session {
+	flags := byte(s)
+	if open {
+		flags |= 8
+	}
+	return append(append(append(b, lenText(title)...), lenText(note)...), flags)
+}
+func (b session) text(i int, s string) session { return append(append(b, 9, byte(i)), lenText(s)...) }
+func (b session) empty(i int) session          { return append(b, 11, byte(i), 0) }
+func (b session) replace(i int, s string) session {
+	return append(append(append(b, 11, byte(i), 1), lenText(s)...), 0)
+}
+
+// fuzzConsole is a console whose commands call it.
+func fuzzConsole(bs *[]*Block) *Console {
+	c, _ := New(ntconsole.Options{Prompt: "> ", Slash: true, LogMax: 12, HistoryMax: 5, Reserved: ntconsole.Actions{{ID: "x", Keys: []string{"ctrl+x"}}}})
+	c.OnText = func(ctx *ntconsole.Ctx, text string) { fmt.Fprint(ctx.Out, text) }
+	for name, run := range map[string]func(ctx *ntconsole.Ctx, inv ntconsole.Invocation){
+		"look": func(*ntconsole.Ctx, ntconsole.Invocation) { c.Browse() },
+		"wipe": func(ctx *ntconsole.Ctx, _ ntconsole.Invocation) { fmt.Fprint(ctx.Out, "wiped"); c.Clear() },
+		"more": func(*ntconsole.Ctx, ntconsole.Invocation) { c.SetDetail(c.Detail() + 1) },
+		"use": func(ctx *ntconsole.Ctx, inv ntconsole.Invocation) {
+			if b, ok := c.Marked(); ok {
+				b.Update(func(i *Info) { i.State, i.Note = Running, inv.ArgLine })
+				c.SetOpen(b, true)
+			}
+			*bs = append(*bs, c.Feed.Add(Info{Title: "used", Open: true}))
+			ctx.Copy(inv.ArgLine)
+		},
+	} {
+		if err := c.Registry.Register(ntconsole.Command{Name: name, Run: func(ctx *ntconsole.Ctx, inv ntconsole.Invocation) error {
+			run(ctx, inv)
+			return errors.New(name)
+		}}); err != nil {
+			panic(err)
+		}
+	}
+	return c
+}
+
+// held is what a copy can have lines of: each line of text and each title held.
+func (c *Console) held() (all []string) {
+	c.Feed.mu.Lock()
+	defer c.Feed.mu.Unlock()
+	for _, b := range c.Feed.blocks {
+		if b.titled {
+			all = append(all, titleText(b.info.Title, b.info.Note), titleText(b.run.title(0), b.run.note()))
+		}
+		for i := range b.text {
+			all = append(all, b.at(i).line.Text())
+		}
+	}
+	return all
+}
+
+// checkFeed checks the feed's books.
+func checkFeed(t *testing.T, f *Feed) {
+	t.Helper()
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	lines, runs := 0, map[*run]int{}
+	for i, b := range f.blocks {
+		if b.gone || b.id != f.blocks[0].id+i {
+			t.Fatalf("block %d has id %d, gone %v", i, b.id, b.gone)
+		}
+		lines += b.cost()
+		if b.titled {
+			if runs[b.run] == 0 && b.run.first != b.id {
+				t.Fatalf("a run begins with block %d, not %d", b.id, b.run.first)
+			}
+			runs[b.run]++
+		}
+	}
+	if lines != f.lines || lines > f.max && len(f.blocks) > 1 {
+		t.Fatalf("%d lines held, counted as %d, of at most %d", lines, f.lines, f.max)
+	}
+	for r, n := range runs {
+		states, titles := 0, 0
+		for _, k := range r.states {
+			states += k
+		}
+		for _, k := range r.titles {
+			titles += k.n
+		}
+		if r.n != n || states != n || titles != n {
+			t.Fatalf("a run of %d has n %d, %d states and %d titles", n, r.n, states, titles)
+		}
+	}
+}
+
+// checkConsole draws c as a program would and checks what is drawn. logged
+// says that it holds only what was written to the log.
+func checkConsole(t *testing.T, c *Console, w, h int, frame *ntconsole.Frame, logged bool) ntconsole.Screen {
+	t.Helper()
+	checkFeed(t, c.Feed)
+	s := c.Screen()
+	rows := ntconsole.LayoutFramed(s, w, h, frame)
+	if len(rows) != h {
+		t.Fatalf("%d rows, want %d", len(rows), h)
+	}
+	cursors := 0
+	for y, l := range rows {
+		width := 0
+		for _, sp := range l {
+			width += ansi.StringWidth(sp.Text)
+			if sp.Role == ntconsole.RoleCursor {
+				cursors++
+			}
+		}
+		if text := l.Text(); width > w || strings.IndexFunc(text, unicode.IsControl) >= 0 {
+			t.Fatalf("row %d is %d cells wide of %d: %q", y, width, w, text)
+		}
+	}
+	if w > 0 && h > 0 && (frame == nil || !frame.Dim) && cursors != 1 {
+		t.Fatalf("%d cursors drawn in %d×%d", cursors, w, h)
+	}
+
+	iw, ih := frame.Inner(w, h)
+	if !c.sized() {
+		if len(s.Log) != 0 {
+			t.Fatalf("%d rows before SetSize", len(s.Log))
+		}
+		return s
+	}
+	// Each row is drawn as one, as it is, but that two spans with characters
+	// that join, which are cut apart, are cut together once both are marked.
+	n := len(s.Log)
+	for i, l := range ntconsole.Layout(ntconsole.Screen{Log: s.Log, Following: true}, iw, n+3)[:n+2] {
+		want := ""
+		if i >= 2 {
+			for _, sp := range s.Log[i-2] {
+				if cs := cells.Append(nil, sp.Text, 0, 0); len(cs) > 0 {
+					text, _, _ := cells.Run(cs)
+					want += text
+				}
+			}
+		}
+		if got := l.Text(); strings.TrimRight(got, " ") != strings.TrimRight(want, " ") {
+			t.Fatalf("row %d of %q is drawn %q", i-2, want, got)
+		}
+	}
+	// No row is blank while there are older ones.
+	room := roomIn(s, iw, ih)
+	if !s.Following {
+		room--
+	}
+	d := c.frames[c.frame]
+	if n > max(0, room) {
+		t.Fatalf("%d rows in room for %d", n, room)
+	}
+	if n < room {
+		v := c.begin()
+		first, any := v.first()
+		older := any && (n == 0 || d.rows[0].at != first || d.rows[0].a != v.row(first, 0).a)
+		c.Feed.mu.Unlock()
+		if !s.Following || older {
+			t.Fatalf("%d rows in room for %d, following %v", n, room, s.Following)
+		}
+	}
+	// The log is drawn as the core draws it, as far back as it is held.
+	if plain := c.Model.Screen(); logged && s.Following && plain.Following && !c.hasMark() && !c.HasSelection() {
+		want := ntconsole.Layout(plain, iw, ih)
+		for y, l := range ntconsole.Layout(s, iw, ih) {
+			if above := y < ih-1-room+(room-n); !above && l.Text() != want[y].Text() {
+				t.Fatalf("row %d of %d×%d is %q, the core draws %q", y, iw, ih, l.Text(), want[y].Text())
+			}
+		}
+	}
+	if text, ok := c.Selection(); ok {
+		all := c.held()
+		for _, l := range strings.Split(text, "\n") {
+			if !slices.ContainsFunc(all, func(held string) bool { return strings.Contains(held, l) }) {
+				t.Fatalf("selected %q, which is not held", l)
+			}
+		}
+	}
+	if b, ok := c.Marked(); ok != (b != nil) || ok && (b.gone || !c.Busy()) {
+		t.Fatal("what is marked is not in the feed")
+	}
+	return s
+}
+
+// FuzzConsole plays a session: keys, mouse, output, blocks and their changes.
+func FuzzConsole(f *testing.F) {
+	sample := func(d Detail) session {
+		return session{}.size(32, 8).detail(d).log(ntconsole.KindEcho, "> /build all").
+			add("fetch sprites", "0.4 s", Done, false).text(0, "hidden\n").
+			add("compile maps", "2.1 s", Failed, true).text(1, "hall-2.txt: no way out\n").
+			add("pack sounds", "61%", Running, false).text(2, "hidden\n")
+	}
+	for _, s := range hostile {
+		f.Add([]byte(session{}.size(12, 9).add(s, s, Running, true).text(0, s).log(ntconsole.KindOutput, s).write(s).
+			replace(0, s).run("/use "+s).keys("ctrl+o", "right", "shift+up", "ctrl+c").size(5, 5)))
+	}
+	for d := range numDetails {
+		b := sample(d)
+		f.Add([]byte(slices.Clone(b).keys("ctrl+o", "up", "right", "right", "shift+down", "esc", "esc", "left", "esc", "esc")))
+		f.Add([]byte(slices.Clone(b).mouse(ntconsole.MousePress, 6, 3, 1000).mouse(ntconsole.MouseDrag, 9, 5, 0).mouse(ntconsole.MouseRelease, 9, 5, 0).
+			mouse(ntconsole.MousePress, 6, 5, 1000).mouse(ntconsole.MouseRelease, 6, 5, 0).mouse(ntconsole.MousePress, 6, 5, 100)))
+		f.Add([]byte(slices.Clone(b).open(2, 1).open(0, 1).keys("ctrl+t", "pgup", "shift+up", "ctrl+t", "ctrl+home").size(9, 6).keys("ctrl+t", "pgdown").size(40, 20)))
+	}
+	// Scrolled back while blocks leave the feed, and while the size changes.
+	back := session{}.size(20, 6)
+	for i := range 3 {
+		back = back.add(fmt.Sprint("step ", i), "", Done, true).text(i, "one two three four\nfive\nsix\n")
+	}
+	back = back.keys("pgup", "shift+up")
+	f.Add([]byte(slices.Clone(back).text(2, "seven\neight\n").add("step 3", "", Running, true).text(3, "a\nb\nc\n").keys("pgdown")))
+	f.Add([]byte(slices.Clone(back).keys("ctrl+o", "up", "up", "enter", "down", "right", "down", "down", "enter", "right", "ctrl+c")))
+	f.Add([]byte(slices.Clone(back).mouse(ntconsole.MousePress, 5, 2, 1000).mouse(ntconsole.MouseDrag, 9, 9, 0).taken().taken().
+		mouse(ntconsole.MouseRelease, 9, 9, 0).mouse(ntconsole.MousePress, 5, 2, 1000).mouse(ntconsole.MouseRelease, 5, 2, 0).
+		mouse(ntconsole.MousePress, 5, 2, 100).mouse(ntconsole.MouseRelease, 5, 2, 0).mouse(ntconsole.MousePress, 5, 2, 100).taken()))
+	f.Add([]byte(slices.Clone(back).size(9, 6).size(40, 20).size(12, 5).mouse(ntconsole.MouseWheelDown, 3, 2, 0).keys("ctrl+o", "ctrl+t")))
+	// What is selected, or marked, is dropped, replaced, renamed or cleared.
+	for _, begin := range []session{
+		sample(Normal).mouse(ntconsole.MousePress, 6, 3, 1000).mouse(ntconsole.MouseDrag, 9, 5, 0),
+		sample(Normal).keys("ctrl+o", "up", "right"), sample(Summary).keys("ctrl+o"), sample(Normal).keys("ctrl+o", "x"),
+	} {
+		f.Add([]byte(slices.Clone(begin).text(2, "a\nb\nc\nd\n").text(2, "e\nf\ng\nh\n").text(2, "i\nj\n")))
+		f.Add([]byte(slices.Clone(begin).replace(1, "new").text(1, "more\n")))
+		f.Add([]byte(slices.Clone(begin).text(1, "a\nb\nc\nd\ne\nf\ng\nh\n").text(1, "i\nj\nk\nl\nm\nn\n").keys("up", "up", "ctrl+home")))
+		f.Add([]byte(slices.Clone(begin).update(1, "pack", "0.1 s", Done).update(2, "pack", "", Failed).keys("ctrl+c")))
+		f.Add([]byte(slices.Clone(begin).clear().log(ntconsole.KindOutput, "after").keys("up", "enter")))
+	}
+	f.Add([]byte(session{}.size(20, 6).add("", "", 0, false).text(0, "a\nb\n").keys("ctrl+o", "shift+down").empty(0)))
+	// A mark that leaves one cell, and text that joins it.
+	for _, s := range []string{"日a", "\ufe0f  d", "\ufe0fab"} {
+		f.Add([]byte(session{}.size(3, 9).run(s).size(4, 9)))
+	}
+	f.Add([]byte(sample(Normal).keys("ctrl+o", "up").keys("/use it").keys("enter").run("/look").keys("down").run("/more").run("/wipe").run("/look")))
+	f.Fuzz(func(t *testing.T, data []byte) {
+		d := &feed{data}
+		var bs []*Block
+		c := fuzzConsole(&bs)
+		none := newFeed(0, func() {}).Add(Info{Title: "elsewhere"})
+		block := func() *Block {
+			if len(bs) == 0 {
+				return none
+			}
+			return bs[d.next()%len(bs)]
+		}
+		w, h := 0, 0
+		var frame *ntconsole.Frame
+		writers := [2]io.Writer{c.Log.Writer(ntconsole.KindOutput), c.Log.Writer(ntconsole.KindError)}
+		now := time.Unix(0, 0)
+		s := checkConsole(t, c, w, h, frame, len(bs) == 0)
+		for range 200 {
+			if len(d.b) == 0 {
+				break
+			}
+			switch d.next() % 16 {
+			case 0, 1:
+				c.Update(d.key())
+			case 2:
+				now = now.Add(time.Duration(d.next()) * 4 * time.Millisecond)
+				c.Mouse(ntconsole.Mouse{Action: ntconsole.MouseAction(d.next() % 5), X: d.next()%(w+4) - 2, Y: d.next()%(h+4) - 2, Time: now}, s, w, h, frame)
+			case 3:
+				c.Log.Add(ntconsole.Kind(d.next()%5), d.text())
+			case 4:
+				_, _ = io.WriteString(writers[d.next()%2], d.text())
+			case 5:
+				w, h, frame = d.next()%60, d.next()%24, nil
+				if b := d.next(); b%2 == 1 {
+					frame = &ntconsole.Frame{Title: "console", Dim: b%4 == 3}
+				}
+				c.SetSize(w, h, frame)
+			case 6:
+				c.Run(d.text())
+			case 7:
+				c.TakeCopy()
+				c.DragPastEdge()
+			case 8:
+				bs = append(bs, c.Feed.Add(d.info()))
+			case 9:
+				_, _ = io.WriteString(block(), d.text())
+			case 10:
+				block().Append(d.lines()...)
+			case 11:
+				block().Replace(d.lines()...)
+			case 12:
+				b, i := block(), d.info()
+				b.Update(func(old *Info) { *old = i })
+			case 13:
+				c.SetOpen(block(), d.next()%2 == 1)
+			case 14:
+				c.SetDetail(Detail(d.next() % 4))
+			case 15:
+				if d.next()%2 == 0 {
+					c.Clear()
+				} else {
+					c.Browse()
+				}
+			}
+			s = checkConsole(t, c, w, h, frame, len(bs) == 0)
+		}
+	})
+}

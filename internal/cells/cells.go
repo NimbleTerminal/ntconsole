@@ -173,21 +173,31 @@ func Wrap(cs []Cell, w int) [][]Cell {
 	return append(rows, row)
 }
 
+// Mark is how many of the cells of a line are its mark, its first mark bytes,
+// when wrapped to w cells: none if they would leave no room. A character that
+// begins in the mark is of it.
+func Mark(cs []Cell, mark, w int) int {
+	n := 0
+	for n < len(cs) && cs[n].Off < mark {
+		n++
+	}
+	if Width(cs[:n]) >= w {
+		return 0
+	}
+	return n
+}
+
 // WrapMarked is Wrap for a line whose first mark bytes are its mark: the rest
 // is wrapped to the width the mark leaves, and every row starts with the
 // mark, the rows after the first with copies of its cells (Rep). A mark that
 // leaves no room is wrapped as plain text.
 func WrapMarked(cs []Cell, mark, w int) [][]Cell {
-	n := 0
-	for n < len(cs) && cs[n].Off < mark {
-		n++
-	}
-	mw := Width(cs[:n])
-	if n == 0 || mw >= w {
+	n := Mark(cs, mark, w)
+	if n == 0 {
 		return Wrap(cs, w)
 	}
 	head := cs[:n]
-	rows := Wrap(cs[n:], w-mw)
+	rows := Wrap(cs[n:], w-Width(head))
 	for i, r := range rows {
 		row := make([]Cell, 0, n+len(r))
 		for _, c := range head {
