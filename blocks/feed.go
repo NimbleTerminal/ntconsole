@@ -115,28 +115,33 @@ func identity(e ntconsole.Entry) ntconsole.Entry {
 	return e
 }
 
-// sees takes the unfinished lines that there are now, and moves places among
-// those there were to where the same lines are. A line can end after now was
-// asked for: it is in the feed already, and is left out of what is returned.
-// The caller holds f.mu.
-func (f *Feed) sees(now []ntconsole.Entry, places ...*place) []ntconsole.Entry {
+// sees takes the unfinished lines that there are now, and moves anchors to
+// where their lines have gone since it was last called. A line can end after now
+// was asked for: it is in the feed already, and is left out of what is
+// returned. The caller holds f.mu.
+func (f *Feed) sees(now []ntconsole.Entry, anchors ...*anchor) []ntconsole.Entry {
 	for _, l := range f.ended {
 		id := identity(f.pending[l.i])
 		now = slices.DeleteFunc(now, func(e ntconsole.Entry) bool { return identity(e) == id })
 	}
-	for _, p := range places {
-		if p.block != pendingBlock || p.line >= len(f.pending) {
-			continue
-		}
-		was := p.line
-		id := identity(f.pending[was])
-		if i := slices.IndexFunc(now, func(e ntconsole.Entry) bool { return identity(e) == id }); i >= 0 {
-			p.line = i
-		}
-		for _, l := range f.ended {
-			if l.i == was {
-				*p = l.at
+	for _, a := range anchors {
+		if was := a.p.line; a.p.block == pendingBlock && was < len(f.pending) {
+			a.p.line = len(now) // none of them, if the log was cleared
+			id := identity(f.pending[was])
+			if i := slices.IndexFunc(now, func(e ntconsole.Entry) bool { return identity(e) == id }); i >= 0 {
+				a.p.line = i
 			}
+			for _, l := range f.ended {
+				if l.i == was {
+					a.p, a.from = l.at, 0
+				}
+			}
+		}
+		if b := f.at(a.p.block); b != nil && a.p.line >= 0 {
+			if a.p.line < b.fresh { // replaced: the line that stands where it did
+				a.p.line = max(b.base, b.base+a.p.line-a.from)
+			}
+			a.from = b.base
 		}
 	}
 	f.pending, f.ended = now, f.ended[:0]
@@ -170,8 +175,7 @@ type Block struct {
 	part  []byte     // the unfinished line as it was written
 	begun bool       // text ends in an unfinished line
 	stale bool       // which is not up to date with part
-	was   int        // the base before the last Replace,
-	fresh int        // and after it: the lines numbered from was to fresh are those it replaced
+	fresh int        // the base after the last Replace: the lines before it were replaced
 	hand  int8       // opened (1) or closed (-1) by hand, or 0
 	run   *run       // the titled blocks it is among; nil for a plain one
 }
@@ -408,7 +412,7 @@ func (b *Block) Append(lines ...ntconsole.Line) {
 // A line break in one starts another line.
 func (b *Block) Replace(lines ...ntconsole.Line) {
 	b.change(func() {
-		b.was, b.base = b.base, b.base+len(b.text)
+		b.base += len(b.text)
 		b.fresh = b.base
 		b.lost = 0
 		b.part, b.begun, b.stale = nil, false, false

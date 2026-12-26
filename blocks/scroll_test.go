@@ -549,3 +549,56 @@ func TestUnfinishedLinesHoldStill(t *testing.T) {
 		}
 	}
 }
+
+// A table that is redrawn, however often between two frames, stays where it is
+// scrolled to.
+func TestRedrawnTableHoldsStill(t *testing.T) {
+	for n := range 4 {
+		c := newCon(t, 32, 9)
+		b := c.Feed.Add(Info{Title: "table", Open: true})
+		draw := func(k int) {
+			var ls []ntconsole.Line
+			for i := range 40 {
+				ls = append(ls, ntconsole.Line{{Text: fmt.Sprintf("row %d is %d", i, k)}})
+			}
+			b.Replace(ls...)
+		}
+		want := func(first, last int) {
+			t.Helper()
+			got := rows(c)
+			if got[0] != fmt.Sprintf("  row %d is %d", first, n) || got[len(got)-3] != fmt.Sprintf("  row %d is %d", last, n) {
+				t.Errorf("replaced %d times, want rows %d to %d:\n%s", n, first, last, strings.Join(got, "\n"))
+			}
+		}
+		again := func() {
+			for range n {
+				draw(-1)
+			}
+			draw(n)
+		}
+		draw(0)
+		press(c, "pgup", "pgup")
+		again()
+		want(18, 24)
+		again()
+		c.SetSize(32, 7, nil) // the lowest row stays
+		want(20, 24)
+		press(c, "ctrl+o") // to the title, and back
+		again()
+		press(c, "esc")
+		want(20, 24)
+	}
+}
+
+// Clearing the log takes the unfinished line in view away. Another that begins
+// is not taken for it.
+func TestUnfinishedLineCleared(t *testing.T) {
+	c := newCon(t, 20, 8)
+	steps(c, 12, 0)
+	fmt.Fprint(c.Log.Writer(ntconsole.KindOutput), strings.Repeat("some words here ", 20))
+	press(c, "shift+up", "shift+up", "shift+up")
+	wantFollowing(t, c, false)
+	c.Log.Clear()
+	fmt.Fprint(c.Log.Writer(ntconsole.KindOutput), strings.Repeat("another line now ", 20))
+	wantFollowing(t, c, true)
+}

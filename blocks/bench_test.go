@@ -37,13 +37,17 @@ func benchLine(i int) string {
 	return fmt.Sprint(i, " the gate to the north is open")
 }
 
+// benchSizes runs fn over few lines and many. The few fill the screen at every
+// level of detail too, so that the two can be compared.
 func benchSizes(b *testing.B, fn func(b *testing.B, c *Console, last *Block)) {
-	for _, n := range []int{100, 10000} {
+	for _, n := range []int{1000, 10000} {
 		for d := range numDetails {
 			b.Run(fmt.Sprintf("%v/%d", d, n), func(b *testing.B) {
 				c, last := benchConsole(b, n)
 				c.SetDetail(d)
-				c.Screen()
+				if n := len(c.Screen().Log); n != 29 {
+					b.Fatalf("%d rows of 29", n)
+				}
 				b.ReportAllocs()
 				fn(b, c, last)
 			})

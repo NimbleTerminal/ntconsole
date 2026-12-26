@@ -243,7 +243,7 @@ func FirstGrapheme(s string) (g string, w int) {
 	if n == 0 {
 		return s[:1], 1
 	}
-	return s[:n], ansi.StringWidth(s[:n])
+	return FirstGrapheme(s[:n])
 }
 
 // Word returns the bytes [a, b) of the word of text around byte at: a run of

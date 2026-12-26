@@ -563,3 +563,81 @@ func TestDragFromTitle(t *testing.T) {
 		t.Error("the drag opened the block it began on")
 	}
 }
+
+// Text selected inside a block that then closes is not selected any more, the
+// last block's too, and does not come back with the block.
+func TestSelectionInClosedBlock(t *testing.T) {
+	for name, closeIt := range map[string]func(c *Console, b *Block){
+		"SetOpen":   func(c *Console, b *Block) { c.SetOpen(b, false) },
+		"SetDetail": func(c *Console, _ *Block) { c.SetDetail(Summary) },
+		"Update":    func(_ *Console, b *Block) { b.Update(func(i *Info) { i.Open = false }) },
+	} {
+		for _, after := range []string{"", "a line after it"} {
+			c := newCon(t, 32, 9)
+			first := c.Feed.Add(Info{Title: "first"})
+			c.Log.Add(ntconsole.KindOutput, "between")
+			b := c.Feed.Add(Info{Title: "pack", Open: true})
+			addLines(b, 3)
+			if after != "" {
+				c.Log.Add(ntconsole.KindOutput, after)
+			}
+			p := newPointer(t, c)
+			p.dragFrom(3, rowOf(c, "line 0"), 6, rowOf(c, "line 1"))
+			closeIt(c, b)
+			if c.HasSelection() || c.Busy() {
+				t.Errorf("%s, then %q: selection %v, busy %v", name, after, c.HasSelection(), c.Busy())
+			}
+			c.SetOpen(b, true)
+			wantSelection(t, c, "")
+
+			// From above the block into it, all that still shows is.
+			p.now = p.now.Add(time.Second)
+			p.dragFrom(2, rowOf(c, "first"), 6, rowOf(c, "line 1"))
+			c.SetDetail(Normal)
+			c.SetOpen(b, false)
+			wantSelection(t, c, "first\nbetween\npack")
+			_ = first
+		}
+	}
+}
+
+// A frame without rows is told from another by whether it follows.
+func TestMarkerOfFrameWithoutRows(t *testing.T) {
+	c := newCon(t, 20, 2)
+	addLines(c.Feed.Add(Info{Title: "pack", Open: true}), 5)
+	press(c, "pgup")
+	s := c.Screen()
+	if len(s.Log) != 0 || s.Following {
+		t.Fatalf("%d rows, following %v; want only the marker", len(s.Log), s.Following)
+	}
+	c.Clear()
+	c.Screen()
+	if _, where := c.hit(s, 20, 2, nil, 3, 0); where != hitMore {
+		t.Errorf("the marker drawn is hit as %d, want %d", where, hitMore)
+	}
+}
+
+// There is nothing to open in a block without text, and no key or click does
+// so unseen: it is as its Info says once there is.
+func TestNothingToOpen(t *testing.T) {
+	for _, open := range []bool{false, true} {
+		for name, try := range map[string]func(c *Console){
+			"enter": func(c *Console) { press(c, "ctrl+o", "enter", "esc") },
+			"right": func(c *Console) { press(c, "ctrl+o", "right", "esc") },
+			"left":  func(c *Console) { press(c, "ctrl+o", "left", "esc") },
+			"click": func(c *Console) { newPointer(t, c).click(6, rowOf(c, "compile")) },
+		} {
+			c := newCon(t, 32, 9)
+			b := c.Feed.Add(Info{Title: "compile", State: Running, Open: open})
+			try(c)
+			if c.IsOpen(b) != open {
+				t.Errorf("%s: open %v, was %v", name, !open, open)
+			}
+			addLines(b, 1)
+			b.Update(func(i *Info) { i.State, i.Open = Failed, true })
+			if !c.IsOpen(b) {
+				t.Errorf("%s: the block does not open when it fails", name)
+			}
+		}
+	}
+}

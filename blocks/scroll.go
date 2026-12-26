@@ -18,6 +18,19 @@ type rowAt struct {
 
 func (r rowAt) less(q rowAt) bool { return r.p.less(q.p) || r.p == q.p && r.i < q.i }
 
+// anchor is a row that a view is held by, from one operation to the next.
+type anchor struct {
+	rowAt
+	from int // the number that its block's text began with, to find the line again when all of it is replaced
+}
+
+func (v view) anchor(r rowAt) anchor {
+	if b := v.feed.at(r.p.block); b != nil {
+		return anchor{r, b.base}
+	}
+	return anchor{rowAt: r}
+}
+
 // position is where a view is scrolled to: the last row it shows, or the
 // newest while back is false. A line has other rows at another width, where
 // the row is found again by what it shows.
@@ -26,12 +39,12 @@ func (r rowAt) less(q rowAt) bool { return r.p.less(q.p) || r.p == q.p && r.i < 
 // the first row that stays, and the last one follows from it.
 type position struct {
 	back bool
-	at   rowAt
+	at   anchor
 	w    int  // the width that at.i is for
 	off  int  // the byte the row begins with
 	end  bool // it was the line's last row
 
-	top    rowAt
+	top    anchor
 	room   int // 0 when the first row is not known: following, before a frame is drawn
 	detail Detail
 	opens  int // Feed.opens at the last frame drawn while following
@@ -188,7 +201,7 @@ func (c *Console) lowest(v view, room int) (r rowAt, ok bool) {
 	if !c.pos.stays(v, room) {
 		return v.find(c.pos)
 	}
-	top := c.pos.top
+	top := c.pos.top.rowAt
 	top.i = min(top.i, v.count(top.p)-1)
 	r, _ = v.move(top, page(room)-1)
 	return r, true
@@ -212,8 +225,8 @@ func (c *Console) settle(v view, r rowAt, room int) {
 		c.pos = position{}
 		return
 	}
-	c.pos = position{back: true, at: r, w: v.w, end: r.i == v.count(r.p)-1, room: room, detail: v.detail}
-	c.pos.top, _ = v.move(r, -(page(room) - 1))
+	top, _ := v.move(r, -(page(room) - 1))
+	c.pos = position{back: true, at: v.anchor(r), w: v.w, end: r.i == v.count(r.p)-1, top: v.anchor(top), room: room, detail: v.detail}
 	if r.p.line >= 0 {
 		c.pos.off = v.wrap(r.p).rows[r.i].a
 	}
@@ -347,14 +360,16 @@ func (c *Console) SetOpen(b *Block, open bool) {
 }
 
 // toggle opens or closes what is under p, a title or a shared row. It does
-// nothing if p is not shown any more.
+// nothing if p is not shown any more, or has no text under it: the user would
+// not see that the block is open or closed by hand from then on.
 func (c *Console) toggle(p place) {
 	v := c.begin()
 	b := v.feed.at(p.block)
 	q, _ := v.resolve(p)
 	open := b != nil && (p.line == lineShared && !b.run.open || p.line == lineTitle && !v.open(b))
+	empty := b != nil && p.line == lineTitle && len(b.text) == 0
 	c.Feed.mu.Unlock()
-	if b != nil && q == p {
+	if b != nil && q == p && !empty {
 		c.fold(b, p.line == lineShared, open)
 	}
 }

@@ -860,3 +860,31 @@ func TestBrowseFromLongBlock(t *testing.T) {
 		}
 	}
 }
+
+// Typing while browsing goes to the line, not to a search that was going on
+// and has been out of sight since.
+func TestTypingEndsHiddenSearch(t *testing.T) {
+	var got string
+	c := newConOf(t, 60, 9, ntconsole.Options{Slash: true})
+	if err := c.Registry.Register(ntconsole.Command{Name: "retry", Run: func(*ntconsole.Ctx, ntconsole.Invocation) error {
+		if b, ok := c.Marked(); ok {
+			got = b.Info().Title
+		}
+		return nil
+	}}); err != nil {
+		t.Fatal(err)
+	}
+	enter(c, "/help retry")
+	steps(c, 2, 1)
+	press(c, "ctrl+r", "r", "ctrl+o", "up")
+	enter(c, "/retry")
+	if got != "step 0" {
+		t.Errorf("/retry ran for %q, want step 0:\n%s", got, strings.Join(rows(c), "\n"))
+	}
+	// A line that was being typed goes on, with its menu.
+	c.Editor.SetValue("")
+	press(c, "/re", "ctrl+o", "t")
+	if s := c.Screen(); !strings.HasSuffix(s.Prompt.Text(), "/ret") || len(s.List) == 0 {
+		t.Errorf("the prompt is %q with %d rows over it", s.Prompt.Text(), len(s.List))
+	}
+}

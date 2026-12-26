@@ -154,11 +154,11 @@ func (c *Console) begin() view {
 	pending := c.Log.Pending()
 	c.Feed.mu.Lock()
 	c.notice()
-	places := []*place{&c.pos.at.p, &c.pos.top.p}
+	anchors := []*anchor{&c.pos.at, &c.pos.top}
 	if h := c.mark.home; h != nil {
-		places = append(places, &h.at.p, &h.top.p)
+		anchors = append(anchors, &h.at, &h.top)
 	}
-	v := c.view(c.Feed.sees(pending, places...))
+	v := c.view(c.Feed.sees(pending, anchors...))
 	c.hold(v)
 	return v
 }
@@ -206,6 +206,7 @@ func (c *Console) Update(k ntconsole.Key) (handled bool) {
 			return true
 		}
 		c.stopBrowsing(true) // the prompt gets the key
+		c.endSearch()
 	}
 	if c.Keys.Browse.Matches(k) {
 		c.Browse()
@@ -216,6 +217,15 @@ func (c *Console) Update(k ntconsole.Key) (handled bool) {
 		return true
 	}
 	return c.scrollKeys(k) || c.pass(k)
+}
+
+// endSearch ends a search that browsing has hidden, so that what is typed next
+// goes to the line. The Model is busy with one when nothing is open over the
+// prompt.
+func (c *Console) endSearch() {
+	if c.Model.Busy() && len(c.PromptScreen().List) == 0 {
+		c.pass(ntconsole.Key{Code: ntconsole.KeyEsc})
+	}
 }
 
 func isKey(k ntconsole.Key, mod ntconsole.Mod, code rune) bool {
@@ -265,7 +275,7 @@ func (c *Console) Screen() ntconsole.Screen {
 		s.Following = false
 		room-- // the marker
 	} else {
-		c.pos = position{top: top, w: v.w, room: room, detail: v.detail, opens: v.feed.opens}
+		c.pos = position{top: v.anchor(top), w: v.w, room: room, detail: v.detail, opens: v.feed.opens}
 	}
 	var rows []row
 	if ok {

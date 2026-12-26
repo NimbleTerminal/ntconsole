@@ -98,7 +98,8 @@ func (c *Console) stopBrowsing(keep bool) {
 // can call it.
 //
 // While browsing, the prompt's row shows the keys that work there. Any other
-// key goes back to the prompt and is typed.
+// key goes back to the prompt and is typed, and a search that was open there
+// ends.
 func (c *Console) Browse() bool {
 	if !c.sized() {
 		return false

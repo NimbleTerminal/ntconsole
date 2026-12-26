@@ -3,6 +3,7 @@
 package blocks
 
 import (
+	"math"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -65,7 +66,7 @@ const (
 func (c *Console) drawnAs(s ntconsole.Screen) *drawn {
 	for i := range c.frames {
 		d := c.frames[(c.frame-i+len(c.frames))%len(c.frames)]
-		if d != nil && len(d.s.Log) == len(s.Log) && (len(s.Log) == 0 || &d.s.Log[0] == &s.Log[0]) {
+		if d != nil && len(d.s.Log) == len(s.Log) && d.s.Following == s.Following && (len(s.Log) == 0 || &d.s.Log[0] == &s.Log[0]) {
 			return d
 		}
 	}
@@ -191,10 +192,11 @@ func (v view) ends(p part) (a, b point, gone, ok bool) {
 	text := v.text(q)
 	if q != p.at {
 		b = point{q, len(text)}
-		if n, ok := v.next(q); ok {
-			return point{n, 0}, b, gone, true
+		n, ok := v.next(q)
+		if !ok {
+			n = place{pendingBlock, math.MaxInt} // after all that is shown
 		}
-		return b, b, gone, true
+		return point{n, 0}, b, gone, true
 	}
 	return point{q, snap(text, p.a)}, point{q, snap(text, p.b)}, gone, true
 }
@@ -257,10 +259,10 @@ func markSelected(rows []row, start, end point) {
 // frame f, as [ntconsole.Model.Mouse] does, and reports whether it was used.
 //
 // A click on a title, or on the row that several share, opens or closes what
-// is under it, and more clicks there in quick succession do nothing. A click
-// on the "more below" marker goes to the newest. A drag, a double and a triple
-// click select text, titles included, and the wheel scrolls. Any press ends
-// browsing.
+// is under it, if there is anything, and more clicks there in quick succession
+// do nothing. A click on the "more below" marker goes to the newest. A drag, a
+// double and a triple click select text, titles included, and the wheel
+// scrolls. Any press ends browsing.
 func (c *Console) Mouse(ev ntconsole.Mouse, s ntconsole.Screen, w, h int, f *ntconsole.Frame) bool {
 	if ev.Time.IsZero() {
 		ev.Time = time.Now()

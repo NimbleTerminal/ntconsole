@@ -246,8 +246,8 @@ func (v view) prev(p place) (place, bool) {
 
 // resolve is where to look for p now: p itself while it is shown. A line that
 // is hidden becomes its title, or the shared row that is under; one that was
-// replaced, the line that stands where it did; one of a block that is gone,
-// the oldest line shown. ok is false when nothing is shown.
+// dropped or replaced, the first of its block; one of a block that is gone, the
+// oldest line shown. ok is false when nothing is shown.
 func (v view) resolve(p place) (q place, ok bool) {
 	if p.block == pendingBlock {
 		if p.line < len(v.pending) {
@@ -272,9 +272,6 @@ func (v view) resolve(p place) (q place, ok bool) {
 			return q, true
 		}
 		return v.last()
-	}
-	if p.line >= b.was && p.line < b.fresh {
-		p.line += b.fresh - b.was
 	}
 	p.line = min(max(p.line, b.base), b.base+len(b.text)-1)
 	return p, true

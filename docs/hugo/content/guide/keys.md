@@ -81,7 +81,7 @@ While browsing, one block is marked, and the prompt's row shows the keys that wo
 | Keys | Do |
 | --- | --- |
 | up, down | the block before or after; down from the last goes back to the prompt |
-| enter | opens or closes the block |
+| enter | opens or closes the block, once it has text |
 | right | opens the block; when it is open, goes into its lines |
 | up, down in the lines | the line before or after |
 | left | from the lines, back to the block; from the block, closes it |
@@ -89,13 +89,13 @@ While browsing, one block is marked, and the prompt's row shows the keys that wo
 | ctrl+c | copy the lines selected, the marked line or the block's text, and go back to the prompt |
 | esc | go back a step: selection, lines, block, prompt |
 | pgup, pgdown, ctrl+home, ctrl+end | scroll |
-| anything else | goes back to the prompt, which gets the key |
+| anything else | goes back to the prompt, which gets the key; a search that was open there ends |
 
 The mouse adds:
 
 | Action | Does |
 | --- | --- |
-| click on a title | opens or closes the block |
+| click on a title | opens or closes the block, once it has text |
 | click on "more below" | goes to the newest output |
 | drag from a title | selects titles and text, across blocks |
 

@@ -321,13 +321,21 @@ func TestResolve(t *testing.T) {
 			t.Errorf("%s: %v becomes %v, %v; want %v", tc.what, tc.p, got, ok, tc.want)
 		}
 	}
-	// Text that was replaced: the line that stands where it did.
+	// Text that was replaced: the line that stands where it did, for an anchor.
 	m := bs[1]
-	m.Replace(ntconsole.Line{{Text: "x"}}, ntconsole.Line{{Text: "y"}}, ntconsole.Line{{Text: "z"}})
-	was := place{maps, m.base + 1}
-	m.Replace(ntconsole.Line{{Text: "x2"}}, ntconsole.Line{{Text: "y2"}}, ntconsole.Line{{Text: "z2"}})
-	if got, _ := viewOf(f, Normal, 32).resolve(was); got != (place{maps, m.base + 1}) {
-		t.Errorf("the second of three lines, replaced, becomes %v, want line %d", got, m.base+1)
+	three := []ntconsole.Line{{{Text: "x"}}, {{Text: "y"}}, {{Text: "z"}}}
+	m.Replace(three...)
+	v := viewOf(f, Normal, 32)
+	a := v.anchor(rowAt{p: place{maps, m.base + 1}})
+	for _, lines := range [][]ntconsole.Line{three, three, nil, three, three[:1]} {
+		m.Replace(lines...)
+	}
+	m.Replace(three...)
+	if got, _ := v.resolve(a.p); got != (place{maps, m.base}) {
+		t.Errorf("the second of three lines, replaced, becomes %v, want line %d", got, m.base)
+	}
+	if f.sees(nil, &a); a.p != (place{maps, m.base + 1}) {
+		t.Errorf("an anchor at the second of three lines, replaced, is at %v, want line %d", a.p, m.base+1)
 	}
 	if _, ok := viewOf(quietFeed(0), Normal, 32).resolve(place{3, 3}); ok {
 		t.Error("something to show in an empty feed")
