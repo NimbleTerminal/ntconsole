@@ -272,8 +272,8 @@ func (v view) resolve(p place) (q place, ok bool) {
 		}
 		return v.last()
 	}
-	if p.line >= b.was && p.line < b.base {
-		p.line += b.base - b.was
+	if p.line >= b.was && p.line < b.fresh {
+		p.line += b.fresh - b.was
 	}
 	p.line = min(max(p.line, b.base), b.base+len(b.text)-1)
 	return p, true

@@ -121,7 +121,8 @@ type Block struct {
 	part  []byte     // the unfinished line as it was written
 	begun bool       // text ends in an unfinished line
 	stale bool       // which is not up to date with part
-	was   int        // the base before the last Replace: lines from there to base are the text it replaced
+	was   int        // the base before the last Replace,
+	fresh int        // and after it: the lines numbered from was to fresh are those it replaced
 	hand  int8       // opened (1) or closed (-1) by hand, or 0
 	run   *run       // the titled blocks it is among; nil for a plain one
 }
@@ -201,7 +202,6 @@ func (f *Feed) fit() {
 		clear(b.text[:n])
 		b.text = b.text[n:]
 		b.base += n
-		b.was = b.base
 		b.lost += n
 		f.lines -= n
 	}
@@ -355,6 +355,7 @@ func (b *Block) Append(lines ...ntconsole.Line) {
 func (b *Block) Replace(lines ...ntconsole.Line) {
 	b.change(func() {
 		b.was, b.base = b.base, b.base+len(b.text)
+		b.fresh = b.base
 		b.lost = 0
 		b.part, b.begun, b.stale = nil, false, false
 		b.text = appendLines(nil, lines)

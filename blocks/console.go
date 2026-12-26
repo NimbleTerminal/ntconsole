@@ -44,6 +44,7 @@ type Console struct {
 	w, h     int // the cells inside the frame, from SetSize; 0 until known
 	cache    rowCache
 	pos      position // where the view is scrolled to
+	sel      selection
 
 	frames [4]*drawn // the last Screens returned, the newest at frame
 	frame  int
@@ -103,6 +104,7 @@ func (c *Console) Clear() {
 	c.Log.Clear()
 	c.Feed.clear()
 	c.pos = position{}
+	c.ClearSelection()
 }
 
 // Detail returns the level of detail, for a program that saves it.
@@ -174,12 +176,33 @@ func (c *Console) Update(k ntconsole.Key) (handled bool) {
 	if _, ok := c.reserved.Match(k); ok {
 		return false
 	}
+	if isKey(k, 0, ntconsole.KeyEsc) && c.HasSelection() {
+		c.ClearSelection() // before anything else that esc ends
+		return true
+	}
+	if isKey(k, ntconsole.ModCtrl, 'c') && c.HasSelection() {
+		// Copy, as the key does elsewhere: left to the program it would quit.
+		if text, ok := c.Selection(); ok {
+			c.copyText(text)
+		}
+		c.ClearSelection()
+		return true
+	}
 	if c.Keys.Detail.Matches(k) {
 		c.SetDetail(c.detail.nextDetail())
 		return true
 	}
 	return c.scrollKeys(k) || c.pass(k)
 }
+
+func isKey(k ntconsole.Key, mod ntconsole.Mod, code rune) bool {
+	return !k.Paste && k.Mod == mod && k.Code == code
+}
+
+// Busy reports whether the Model is busy (see [ntconsole.Model.Busy]) or text
+// is selected. A program can use it to let esc finish those before its own use
+// of esc.
+func (c *Console) Busy() bool { return c.Model.Busy() || c.HasSelection() }
 
 // pass gives k to the Model.
 func (c *Console) pass(k ntconsole.Key) (handled bool) {
@@ -214,6 +237,9 @@ func (c *Console) Screen() ntconsole.Screen {
 	if _, r, _, ok := c.window(v, room); ok {
 		rows = v.above(r.p, r.i, room)
 	}
+	if start, end, ok := c.selected(v); ok {
+		markSelected(rows, start, end)
+	}
 	s.Log = make([]ntconsole.Line, len(rows))
 	for i, r := range rows {
 		s.Log[i] = r.line()
@@ -237,20 +263,23 @@ func (r row) line() ntconsole.Line {
 	return l
 }
 
-// room is how many rows are left for blocks when s, a Screen without them, is
-// drawn at the Console's size. What the list or menu takes is the layout's
-// business, so with one open it is asked, by drawing a full log of a line that
-// can be told from a list's.
-func (c *Console) room(s ntconsole.Screen) int {
-	if len(s.List) == 0 {
-		return c.h - 1
+// room is how many rows are left for blocks when s is drawn at the Console's
+// size.
+func (c *Console) room(s ntconsole.Screen) int { return roomIn(s, c.w, c.h) }
+
+// roomIn is how many rows a layout of s in w×h cells has above the prompt and
+// a list or menu. What those take is the layout's business, so with one open
+// it is asked, by drawing a full log of a line that can be told from theirs.
+func roomIn(s ntconsole.Screen, w, h int) int {
+	if len(s.List) == 0 || w <= 0 {
+		return max(0, h-1)
 	}
-	s.Log = make([]ntconsole.Line, c.h)
-	for i := range s.Log {
-		s.Log[i] = roomMark
+	log := make([]ntconsole.Line, max(0, h))
+	for i := range log {
+		log[i] = roomMark
 	}
 	n := 0
-	for _, l := range ntconsole.Layout(s, c.w, c.h) {
+	for _, l := range ntconsole.Layout(ntconsole.Screen{Log: log, Following: true, List: s.List, ListTitle: s.ListTitle}, w, h) {
 		if len(l) != 1 || l[0].Role != roomMark[0].Role {
 			break
 		}
