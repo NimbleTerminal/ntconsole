@@ -9,6 +9,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 	"unicode"
 	"unicode/utf8"
 )
@@ -474,5 +475,78 @@ func TestLogTextIsUTF8(t *testing.T) {
 	l.Add(KindOutput, "a\xc2\x01\x9bb")
 	if got := l.Entries()[0].Text; !utf8.ValidString(got) || strings.IndexFunc(got, unicode.IsControl) >= 0 {
 		t.Errorf("got %q", got)
+	}
+}
+
+func TestPending(t *testing.T) {
+	l := NewLog(0)
+	if got := testing.AllocsPerRun(100, func() { l.Pending() }); got != 0 {
+		t.Errorf("%v allocations with nothing pending", got)
+	}
+	a, b := l.Writer(KindOutput), l.Writer(KindError)
+	_, _ = io.WriteString(a, "one\nload\x1b[31ming")
+	_, _ = io.WriteString(b, "bad")
+	pending := func() (out []string) {
+		for _, e := range l.Pending() {
+			out = append(out, e.Kind.String()+" "+e.Text)
+		}
+		return out
+	}
+	if got, want := pending(), []string{"output loading", "error bad"}; !slices.Equal(got, want) {
+		t.Errorf("pending %q, want %q", got, want)
+	}
+	_, _ = io.WriteString(a, "\n")
+	if got, want := pending(), []string{"error bad"}; !slices.Equal(got, want) {
+		t.Errorf("after its newline, pending %q, want %q", got, want)
+	}
+	// A line that is only a control sequence so far shows nothing.
+	_, _ = io.WriteString(a, "\x1b[1m")
+	if got, want := pending(), []string{"error bad"}; !slices.Equal(got, want) {
+		t.Errorf("with a line of no text, pending %q, want %q", got, want)
+	}
+}
+
+func TestWake(t *testing.T) {
+	l := NewLog(0)
+	l.Wake()
+	l.Wake()
+	<-l.Changed()
+	select {
+	case <-l.Changed():
+		t.Error("two wakes left two signals")
+	default:
+	}
+	// It takes no lock, so an observer may call it.
+	defer l.Observe(func(Entry) { l.Wake() })()
+	done := make(chan struct{})
+	go func() { l.Add(KindOutput, "x"); close(done) }()
+	select {
+	case <-done:
+	case <-time.After(5 * time.Second):
+		t.Fatal("Wake from an observer hangs")
+	}
+}
+
+func TestEntryMark(t *testing.T) {
+	l := NewLog(0)
+	l.AddMarked(KindRemote, "⇢ ", "x")
+	l.Add(KindOutput, "y")
+	es := l.Entries()
+	if got := es[0].Mark(); got != "⇢ " {
+		t.Errorf("mark %q, want %q", got, "⇢ ")
+	}
+	if got := es[1].Mark(); got != "" {
+		t.Errorf("mark %q of a line with none", got)
+	}
+}
+
+func TestKindRole(t *testing.T) {
+	for k, want := range map[Kind]Role{
+		KindEcho: RoleEcho, KindOutput: RoleNormal, KindError: RoleError,
+		KindInfo: RoleMuted, KindRemote: RoleMuted, Kind(99): RoleNormal,
+	} {
+		if got := k.Role(); got != want {
+			t.Errorf("%v has role %d, want %d", k, got, want)
+		}
 	}
 }

@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -950,4 +951,39 @@ func TestModelHistoryAfterClearAndEdit(t *testing.T) {
 	want(h, "up walks by the edited line", "three more")
 	mPress(h.Model, KeyDown, 0)
 	want(h, "down restores the edited line", "thr")
+}
+
+// PromptScreen is Screen but for the log, whatever is open.
+func TestPromptScreen(t *testing.T) {
+	m, err := New(Options{Prompt: "> ", Slash: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	m.Log.Add(KindOutput, "one\ntwo\nthree")
+	m.Log.ScrollBy(-1)
+	check := func(when string) {
+		t.Helper()
+		got, want := m.PromptScreen(), m.Screen()
+		if got.Log != nil || !got.Following {
+			t.Errorf("%s: a log of %d lines, following %v", when, len(got.Log), got.Following)
+		}
+		if len(want.Log) == 0 || want.Following {
+			t.Fatalf("%s: the Screen to compare with has no scrolled log", when)
+		}
+		if !reflect.DeepEqual(got.List, want.List) || !reflect.DeepEqual(got.ListTitle, want.ListTitle) {
+			t.Errorf("%s: list %v %v, want %v %v", when, got.ListTitle, got.List, want.ListTitle, want.List)
+		}
+		if !reflect.DeepEqual(got.Prompt, want.Prompt) || got.Cursor != want.Cursor {
+			t.Errorf("%s: prompt %v at %d, want %v at %d", when, got.Prompt, got.Cursor, want.Prompt, want.Cursor)
+		}
+	}
+	check("empty")
+	m.Update(Key{Code: '/', Text: "/"})
+	if len(m.PromptScreen().List) == 0 {
+		t.Error("the menu is not in it")
+	}
+	check("with the menu open")
+	m.Update(Key{Code: KeyEsc})
+	m.Update(Key{Code: 'r', Mod: ModCtrl})
+	check("in a search")
 }

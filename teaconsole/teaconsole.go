@@ -134,12 +134,18 @@ func MouseFrom(msg tea.MouseMsg, x0, y0 int) (ev ntconsole.Mouse, ok bool) {
 	return ev, true
 }
 
+// Copier is something with text to copy: an [ntconsole.Model], or a console
+// built around one.
+type Copier interface {
+	TakeCopy() (text string, ok bool)
+}
+
 // Copy takes the copy m requested (see [ntconsole.Model.TakeCopy]) and
 // returns Bubble Tea's clipboard command for it, which writes the system
 // clipboard with OSC 52, and the text. With nothing requested it returns
 // nil and "". Whether the terminal lets a program write the clipboard
 // cannot be known.
-func Copy(m *ntconsole.Model) (tea.Cmd, string) {
+func Copy(m Copier) (tea.Cmd, string) {
 	text, ok := m.TakeCopy()
 	if !ok {
 		return nil, ""

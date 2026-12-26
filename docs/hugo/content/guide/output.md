@@ -68,8 +68,8 @@ Two rules keep this safe:
 
 ## Redrawing
 
-Output from another goroutine arrives when nothing else is happening, so the program has to be woken to draw it. `con.Log.Changed()` is a channel that receives a value after each change. With Bubble Tea, `teaconsole.Wait` turns that into a message, as in [Getting started]({{< relref "getting-started" >}}). A game that redraws every frame can ignore it.
+Output from another goroutine arrives when nothing else is happening, so the program has to be woken to draw it. `con.Log.Changed()` is a channel that receives a value after each change. With Bubble Tea, `teaconsole.Wait` turns that into a message, as in [Getting started]({{< relref "getting-started" >}}). A game that redraws every frame can ignore it. `con.Log.Wake()` sends the same signal, for something of your own that is drawn beside the log.
 
 ## Reading the log
 
-`con.Log.Entries()` returns the lines held, for a command that saves or copies them. `con.Log.Observe(fn)` calls `fn` with each new line as it is finished. It runs with the log locked, so `fn` must be quick and must not use the log itself.
+`con.Log.Entries()` returns the lines held, for a command that saves or copies them. `con.Log.Observe(fn)` calls `fn` with each new line as it is finished, and `con.Log.Pending()` returns the ones that are not. It runs with the log locked, so `fn` must be quick and must not use the log itself.

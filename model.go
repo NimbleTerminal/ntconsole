@@ -481,12 +481,21 @@ func (m *Model) popup(s *Screen) {
 // Screen returns the console's current state for a renderer. In reverse
 // search the prompt is "(search) query: match".
 func (m *Model) Screen() Screen {
-	s := Screen{}
-	m.popup(&s)
+	s := m.PromptScreen()
 	m.fitScroll(s)
 	v := m.Log.view()
 	s.Log, s.Following, s.logIDs, s.logMarks, s.lastRows = v.lines, v.following, v.ids, v.marks, v.lastRows
 	m.markSelection(&s)
+	return s
+}
+
+// PromptScreen is [Model.Screen] without the log: the prompt, and the list or
+// menu open over it. Its Log is nil and it is Following. It is for a host that
+// draws something else in the log's place, by setting Log and Following, and
+// it does not go through the log, which Screen does.
+func (m *Model) PromptScreen() Screen {
+	s := Screen{Following: true}
+	m.popup(&s)
 	if m.searching {
 		const label = "(search) "
 		s.Prompt = Line{{Text: label, Role: RolePrompt}}

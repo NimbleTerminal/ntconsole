@@ -13,6 +13,9 @@ import (
 	"nimbleterminal.dev/ntconsole"
 )
 
+// Copy is for anything with a copy to take, a console built around a Model too.
+var _ Copier = (*ntconsole.Model)(nil)
+
 func TestTeaKeyFrom(t *testing.T) {
 	cases := []struct {
 		name string

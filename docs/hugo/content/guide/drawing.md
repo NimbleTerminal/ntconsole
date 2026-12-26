@@ -78,3 +78,5 @@ for y, row := range ntconsole.LayoutFramed(con.Screen(), w, h, frame) {
 ```
 
 The two renderers above are built on it, and so is the mouse, so a click lands on what was drawn.
+
+To draw something of your own above the prompt in place of the log, take `con.PromptScreen()`, which has the prompt and the open menu, and set its `Log`.

@@ -34,6 +34,10 @@ type Entry struct {
 	mark int // bytes at the start of Text drawn again on every wrapped row (see AddMarked)
 }
 
+// Mark returns the start of e.Text that is drawn again at the start of every
+// row the line wraps onto (see [Log.AddMarked]), "" for none.
+func (e Entry) Mark() string { return e.Text[:e.mark] }
+
 // String names the kind: "echo", "output", "error", "info" or "remote".
 func (k Kind) String() string {
 	switch k {
@@ -51,8 +55,8 @@ func (k Kind) String() string {
 	return "kind(" + strconv.Itoa(int(k)) + ")"
 }
 
-// role maps a kind to the role its text is drawn with.
-func (k Kind) role() Role {
+// Role returns the role the text of an entry of this kind is drawn with.
+func (k Kind) Role() Role {
 	switch k {
 	case KindEcho:
 		return RoleEcho
@@ -108,6 +112,11 @@ func NewLog(max int) *Log {
 // Changed returns a channel with a buffer of one that receives a value after
 // every change. Signals coalesce, and signalling never blocks.
 func (l *Log) Changed() <-chan struct{} { return l.changed }
+
+// Wake sends the signal of [Log.Changed] without a change to the log, for
+// something drawn beside it that has changed. It takes no lock, so it may be
+// called from anywhere, an observer (see [Log.Observe]) included.
+func (l *Log) Wake() { l.signal() }
 
 func (l *Log) signal() {
 	select {
@@ -177,7 +186,8 @@ func (l *Log) pushMarked(kind Kind, mark, text string, id int) {
 // or the flush when its command ends). A writer's unterminated line is not
 // passed until it is committed. fn runs on the goroutine that wrote, with
 // the log's lock held, so it must be quick, must not block and must not call
-// the Log. The returned func stops it; it is safe to call more than once.
+// the Log, but for [Log.Wake]. The returned func stops it; it is safe to call
+// more than once.
 func (l *Log) Observe(fn func(Entry)) (stop func()) {
 	p := &fn
 	l.mu.Lock()
@@ -342,7 +352,7 @@ func (l *Log) view() logView {
 	v.ids = make([]int, len(all))
 	v.marks = make([]int, len(all))
 	for i, ln := range all {
-		v.lines[i] = Line{{Text: ln.text, Role: ln.kind.role()}}
+		v.lines[i] = Line{{Text: ln.text, Role: ln.kind.Role()}}
 		v.ids[i], v.marks[i] = ln.id, ln.mark
 	}
 	return v
@@ -363,6 +373,21 @@ func (l *Log) Entries() []Entry {
 	out := make([]Entry, l.n)
 	for i := range out {
 		out[i] = l.at(i)
+	}
+	return out
+}
+
+// Pending returns the lines that writers have not ended yet and that have
+// text, in the order they began. [Log.Lines] shows them after the entries. It
+// is nil, and costs nothing, when there are none.
+func (l *Log) Pending() []Entry {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	var out []Entry
+	for _, w := range l.partial {
+		if t := cells.Sanitize(string(w.partial)); t != "" {
+			out = append(out, Entry{Kind: w.kind, Text: t, id: w.id})
+		}
 	}
 	return out
 }

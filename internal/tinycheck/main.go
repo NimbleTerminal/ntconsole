@@ -64,6 +64,10 @@ func main() {
 	lg.Scroll(ntconsole.Key{Code: ntconsole.KeyPgUp}, 1)
 	lgl, following := lg.Lines()
 	println(len(lgl), following, len(lg.Changed()))
+	_, _ = w.Write([]byte("more"))
+	lg.Wake()
+	es := lg.Entries()
+	println(len(lg.Pending()), es[0].Mark(), es[0].Kind.Role())
 	lg.Clear()
 
 	m, err := ntconsole.New(ntconsole.Options{Prompt: "> ", Slash: true, Host: "tinycheck"})
@@ -88,6 +92,7 @@ func main() {
 	m.Update(ntconsole.Key{Code: 'r', Mod: ntconsole.ModCtrl})
 	m.Update(ntconsole.Key{Code: ntconsole.KeyEsc})
 	m.Ctx().Go(func(out io.Writer) { _, _ = io.WriteString(out, "bg\n") })
+	println(m.PromptScreen().Cursor)
 	screen := m.Screen()
 	println(err == nil, len(screen.Log), screen.Following, screen.Cursor)
 	println(ntconsole.RenderTerm(screen, 40, 8, th))

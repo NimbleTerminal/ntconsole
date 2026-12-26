@@ -1,5 +1,16 @@
 # `ntconsole` CHANGELOG
 
+## Unreleased
+
+Added:
+
+- `Model.PromptScreen` is `Screen` without the log, for a program that draws
+  something else in its place. `Log.Pending` returns the lines still being
+  written, `Log.Wake` signals `Changed`, and `Entry.Mark` and `Kind.Role` tell
+  how a line is drawn.
+- `teaconsole.Copy` takes anything with a `TakeCopy` method, a `Model` as
+  before.
+
 ## v0.1.1 (2026-12-23)
 
 Fixed, all found by the new fuzz targets:
