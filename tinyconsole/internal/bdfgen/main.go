@@ -43,6 +43,10 @@ var subset = [][2]rune{
 	{0x2212, 0x2212}, // minus sign
 	{0x2500, 0x257F}, // Box Drawing
 	{0x2580, 0x259F}, // Block Elements
+	{0x25B8, 0x25B8}, // ▸, a closed block
+	{0x25BE, 0x25BE}, // ▾, an open block
+	{0x2713, 0x2713}, // ✓
+	{0x2717, 0x2717}, // ✗
 }
 
 func inSubset(r rune) bool {

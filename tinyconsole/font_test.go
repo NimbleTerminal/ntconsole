@@ -33,7 +33,7 @@ func TestTiny5MonoGlyphs(t *testing.T) {
 		t.Fatalf("Size = %d×%d, want 6×9", w, h)
 	}
 	gs := f.(GlyphSet)
-	for _, r := range "gi—×·°−→─█?" {
+	for _, r := range "gi—×·°−→─█?▸▾✓✗…↑↓←⇢" {
 		if !gs.HasGlyph(r) {
 			t.Errorf("no glyph for %q", r)
 		}
@@ -109,6 +109,21 @@ func TestFillFallback(t *testing.T) {
 	Fill(b, s, Tiny5Mono())
 	if got, want := string([]rune(rowText(b, 0))[:10]), "·—–−×→°é? "; got != want {
 		t.Errorf("Tiny5 Mono = %q, want %q", got, want)
+	}
+}
+
+// ascii is a GlyphSet font that has only ASCII.
+type ascii struct{ tinybubbles.Font }
+
+func (ascii) HasGlyph(r rune) bool { return r < 0x7F }
+
+func TestFillFallbackMarks(t *testing.T) {
+	const marks = "▸▾✓✗…↑↓←⇢"
+	s := ntconsole.Screen{Prompt: ntconsole.Line{{Text: marks}}}
+	b := tinybubbles.NewBuffer(10, 1)
+	Fill(b, s, ascii{Tiny5Mono()})
+	if got, want := rowText(b, 0)[:9], "+-vx~^v<>"; got != want {
+		t.Errorf("stand-ins for %s = %q, want %q", marks, got, want)
 	}
 }
 

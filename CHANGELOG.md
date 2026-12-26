@@ -8,6 +8,8 @@ Added:
   something else in its place. `Log.Pending` returns the lines still being
   written, `Log.Wake` signals `Changed`, and `Entry.Mark` and `Kind.Role` tell
   how a line is drawn.
+- Tiny5 Mono in `tinyconsole` has `▸ ▾ ✓ ✗`. Fonts without them, or without
+  `… ↑ ↓ ← ⇢`, get an ASCII stand-in in place of `?`.
 - `teaconsole.Copy` takes anything with a `TakeCopy` method, a `Model` as
   before.
 

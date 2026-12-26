@@ -61,7 +61,7 @@ err := tinyconsole.DrawFramed(img, top, con.Screen(), scale, 200, frame)
 
 To drive a small display directly, `tinyconsole.FillFramed` lays the console out in a TinyBubbles `Buffer`, which any of its drivers can paint.
 
-The font is Tiny5 Mono, which covers ASCII, Latin-1, common punctuation, arrows, box drawing and block elements. Other characters become a plain stand-in or `?`.
+The font is Tiny5 Mono, which covers ASCII, Latin-1, common punctuation, arrows, box drawing, block elements and the marks ▸ ▾ ✓ ✗. Other characters become a plain stand-in or `?`.
 
 ## Your own renderer
 

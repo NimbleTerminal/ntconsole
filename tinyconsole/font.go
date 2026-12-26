@@ -21,10 +21,11 @@ type GlyphSet interface {
 // Tiny5Mono returns Tiny5 Mono by Stefan Schmidt (SIL Open Font License 1.1,
 // see fonts/README.md) in its 6×9 cell: seven rows above the baseline and
 // two below. It holds ASCII, Latin-1, General Punctuation, Arrows, the minus
-// sign, Box Drawing and Block Elements; any other rune draws as '?'. The
-// table is generated from fonts/Tiny5Mono.bdf and needs no parsing at run
-// time. The accented capitals of Latin-1 (À, É, Ñ, ...) are one row taller
-// than the cell and lose their top row. The result is also a [GlyphSet].
+// sign, Box Drawing, Block Elements and the marks ▸ ▾ ✓ ✗; any other rune
+// draws as '?'. The table is generated from fonts/Tiny5Mono.bdf and needs no
+// parsing at run time. The accented capitals of Latin-1 (À, É, Ñ, ...) are one
+// row taller than the cell and lose their top row. The result is also a
+// [GlyphSet].
 func Tiny5Mono() tinybubbles.Font { return tiny5Font{} }
 
 type tiny5Font struct{}
@@ -79,10 +80,24 @@ func fallback(r rune) rune {
 		return '-'
 	case '×':
 		return 'x'
-	case '→':
+	case '→', '⇢':
 		return '>'
+	case '←':
+		return '<'
+	case '↑':
+		return '^'
+	case '↓', '✓':
+		return 'v'
 	case '°':
 		return 'o'
+	case '…':
+		return '~'
+	case '▸':
+		return '+'
+	case '▾':
+		return '-'
+	case '✗':
+		return 'x'
 	}
 	return 0
 }
