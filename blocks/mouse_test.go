@@ -516,3 +516,50 @@ func TestSelectionAllocs(t *testing.T) {
 		t.Errorf("a frame with a selection makes %v allocations with 100 lines and %v with 9,800", got[0], got[1])
 	}
 }
+
+// Only a title's own row opens and closes it: not the blank rows above it, nor
+// a line below it that is still being written.
+func TestClickBesideTitle(t *testing.T) {
+	for _, d := range []Detail{Normal, Summary} {
+		c := newCon(t, 32, 12)
+		c.SetDetail(d)
+		bs := steps(c, 2, 1)
+		fmt.Fprint(c.Ctx().Out, "still being written")
+		p, want := newPointer(t, c), rows(c)
+		for _, y := range []int{0, 3, rowOf(c, "still being")} {
+			p.click(4, y)
+			if got := rows(c); !slices.Equal(got, want) {
+				t.Errorf("%v: a click on row %d made\n%s\nof\n%s", d, y, strings.Join(got, "\n"), strings.Join(want, "\n"))
+			}
+		}
+		y := rowOf(c, "still being")
+		for n := 2; n <= 3; n++ {
+			p.quick(n, 4, y)
+			wantSelection(t, c, "")
+			wantCopy(t, c, "")
+			p.now = p.now.Add(time.Second)
+		}
+		p.click(4, y-1) // the title, or the shared row, itself
+		if !c.IsOpen(bs[1]) && !bs[1].run.open {
+			t.Errorf("%v: a click on row %d opened nothing", d, y-1)
+		}
+	}
+}
+
+// A drag that begins on a title is not a click on it, whatever becomes of what
+// it selects.
+func TestDragFromTitle(t *testing.T) {
+	c := newCon(t, 32, 9)
+	a := c.Feed.Add(Info{Title: "first"})
+	fmt.Fprintln(a, "text")
+	table := c.Feed.Add(Info{Title: "table", Open: true})
+	table.Append(ntconsole.Line{{Text: "row one"}}, ntconsole.Line{{Text: "row two"}})
+	p := newPointer(t, c)
+	p.press(3, rowOf(c, "first"))
+	p.drag(4, rowOf(c, "row one"))
+	table.Replace(ntconsole.Line{{Text: "row 1"}}, ntconsole.Line{{Text: "row 2"}})
+	p.release(4, rowOf(c, "row 1"))
+	if c.IsOpen(a) {
+		t.Error("the drag opened the block it began on")
+	}
+}

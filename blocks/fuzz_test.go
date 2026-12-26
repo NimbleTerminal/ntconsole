@@ -306,6 +306,22 @@ func checkConsole(t *testing.T, c *Console, w, h int, frame *ntconsole.Frame, lo
 	return s
 }
 
+// checkStill checks that output has not moved a view that is scrolled back and
+// was drawn as was: it begins with the same row while that is held.
+func checkStill(t *testing.T, c *Console, was *drawn) {
+	t.Helper()
+	now := c.frames[c.frame].rows
+	if len(was.rows) == 0 || len(now) == 0 || was.rows[0].at.block == pendingBlock {
+		return
+	}
+	v := c.begin()
+	at, _ := v.resolve(was.rows[0].at)
+	c.Feed.mu.Unlock()
+	if want := was.rows[0]; at == want.at && (now[0].at != at || now[0].a != want.a) {
+		t.Fatalf("the view began with byte %d of %v, now with byte %d of %v", want.a, want.at, now[0].a, now[0].at)
+	}
+}
+
 // FuzzConsole plays a session: keys, mouse, output, blocks and their changes.
 func FuzzConsole(f *testing.F) {
 	sample := func(d Detail) session {
@@ -336,6 +352,9 @@ func FuzzConsole(f *testing.F) {
 	f.Add([]byte(slices.Clone(back).mouse(ntconsole.MousePress, 5, 2, 1000).mouse(ntconsole.MouseDrag, 9, 9, 0).taken().taken().
 		mouse(ntconsole.MouseRelease, 9, 9, 0).mouse(ntconsole.MousePress, 5, 2, 1000).mouse(ntconsole.MouseRelease, 5, 2, 0).
 		mouse(ntconsole.MousePress, 5, 2, 100).mouse(ntconsole.MouseRelease, 5, 2, 0).mouse(ntconsole.MousePress, 5, 2, 100).taken()))
+	f.Add([]byte(slices.Clone(back).text(1, "more\n").log(ntconsole.KindOutput, "after").text(1, "and more\n").write("not over").text(2, "x\n").write(" yet\n")))
+	f.Add([]byte(session{}.size(20, 6).log(ntconsole.KindOutput, "one\ntwo").write("a line that goes on and on, over many rows").
+		keys("shift+up", "shift+up").write(" and on\n").log(ntconsole.KindOutput, "later\nlater").keys("ctrl+home").write("again").write(" and\n")))
 	f.Add([]byte(slices.Clone(back).size(9, 6).size(40, 20).size(12, 5).mouse(ntconsole.MouseWheelDown, 3, 2, 0).keys("ctrl+o", "ctrl+t")))
 	// What is selected, or marked, is dropped, replaced, renamed or cleared.
 	for _, begin := range []session{
@@ -374,7 +393,9 @@ func FuzzConsole(f *testing.F) {
 			if len(d.b) == 0 {
 				break
 			}
-			switch d.next() % 16 {
+			was, back := c.frames[c.frame], !s.Following && !c.mark.on
+			op := d.next() % 16
+			switch op {
 			case 0, 1:
 				c.Update(d.key())
 			case 2:
@@ -418,6 +439,9 @@ func FuzzConsole(f *testing.F) {
 				}
 			}
 			s = checkConsole(t, c, w, h, frame, len(bs) == 0)
+			if back && !s.Following && slices.Contains([]int{3, 4, 8, 9, 10}, op) {
+				checkStill(t, c, was)
+			}
 		}
 	})
 }

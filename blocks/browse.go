@@ -20,6 +20,18 @@ type mark struct {
 	// What was in view in the last frame: its first row, or some of it. That
 	// is kept in view, until the user scrolls.
 	first, some bool
+
+	// home is where the view was before it was scrolled from the middle of a
+	// block's text to the block's title, or nil. It goes back there with the
+	// mark, unless something else has scrolled it or been marked.
+	home *position
+}
+
+// goHome scrolls back to where the view was in the text of the marked block.
+func (c *Console) goHome() {
+	if h := c.mark.home; h != nil {
+		c.pos, c.mark.home = *h, nil
+	}
 }
 
 // findMark brings the mark up to date with what is shown, and reports whether
@@ -72,6 +84,7 @@ func (c *Console) browsing() bool { return c.hasMark() && c.mark.on }
 // stopBrowsing goes back to the prompt. With keep set the block stays marked,
 // but a shared row, which stands for several, does not.
 func (c *Console) stopBrowsing(keep bool) {
+	c.goHome()
 	at := c.mark.at
 	c.mark = mark{}
 	c.ClearSelection()
@@ -110,7 +123,7 @@ func (c *Console) Browse() bool {
 	// The text it is in the middle of is not moved, but a title is shown.
 	if first, last, ok := c.markRows(v); ok {
 		if top, bottom, _, _ := c.window(v, c.h-1); last.less(top) || bottom.less(first) {
-			c.reveal(v, c.h-1)
+			c.reveal(v, c.h-1, true)
 		}
 	}
 	return true
@@ -183,8 +196,9 @@ func (c *Console) markRows(v view) (first, last rowAt, ok bool) {
 }
 
 // reveal scrolls just far enough to show all that is marked, or as much of it
-// as there is room for.
-func (c *Console) reveal(v view, room int) {
+// as there is room for. from says that the user comes from the text of the
+// marked block, and may go back there.
+func (c *Console) reveal(v view, room int, from bool) {
 	first, last, ok := c.markRows(v)
 	if !ok {
 		return
@@ -193,18 +207,22 @@ func (c *Console) reveal(v view, room int) {
 	size := v.distance(first, last, n) + 1
 	switch {
 	case first.less(top):
+		was := c.pos
 		c.align(v, first, 0, size, room)
+		if from {
+			c.mark.home = &was
+		}
 	case bottom.less(last) && first != top:
 		c.align(v, first, n, size, room)
 	}
 }
 
 // showMark is reveal, after a key.
-func (c *Console) showMark() {
+func (c *Console) showMark(from bool) {
 	v := c.begin()
 	defer c.Feed.mu.Unlock()
 	if c.findMark(v) && c.mark.on {
-		c.reveal(v, c.h-1)
+		c.reveal(v, c.h-1, from)
 	}
 }
 
@@ -289,6 +307,7 @@ func (v view) hint(at place) ntconsole.Line {
 // browseKeys handles a key while browsing, and reports whether it means
 // something there. Any other goes back to the prompt.
 func (c *Console) browseKeys(k ntconsole.Key) bool {
+	inLines := c.mark.at.line >= 0
 	switch {
 	case isKey(k, ntconsole.ModShift, ntconsole.KeyUp):
 		c.selectOn(true)
@@ -318,7 +337,7 @@ func (c *Console) browseKeys(k ntconsole.Key) bool {
 	default:
 		return false
 	}
-	c.showMark()
+	c.showMark(inLines && c.mark.at.line == lineTitle)
 	return true
 }
 
@@ -344,9 +363,11 @@ func (c *Console) moveMark(by int) {
 	}
 	switch p, ok := step(v, m.at); {
 	case ok:
+		m.home = nil
 		m.at = p
 		m.run = v.feed.at(p.block).run
 	case by > 0:
+		c.goHome()
 		c.mark = mark{}
 	}
 }
@@ -382,6 +403,7 @@ func (c *Console) enterMark(key rune) (toggle place, ok bool) {
 	case shared:
 		m.at.line = lineTitle
 	default:
+		c.goHome()
 		m.at.line = c.firstInView(v, b)
 	}
 	return place{}, false

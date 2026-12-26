@@ -4,6 +4,7 @@ package blocks
 
 import (
 	"bytes"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -92,6 +93,54 @@ type Feed struct {
 	lines  int    // the sum of the blocks' costs
 	out    *Block // the plain block the log's next line goes to; nil to begin one
 	echoes int    // the entered lines logged so far
+	opens  int    // how often a change of an Info has opened a block
+
+	// The log's unfinished lines as the Console last saw them, and those of
+	// them that have ended since.
+	pending []ntconsole.Entry
+	ended   []endedLine
+}
+
+// endedLine is a line that was the i-th unfinished one, and is now at a place
+// in the feed.
+type endedLine struct {
+	i  int
+	at place
+}
+
+// identity is what tells an unfinished line of the log from any other, however
+// it goes on: all of the entry but what can be seen of it.
+func identity(e ntconsole.Entry) ntconsole.Entry {
+	e.Kind, e.Text = 0, ""
+	return e
+}
+
+// sees takes the unfinished lines that there are now, and moves places among
+// those there were to where the same lines are. A line can end after now was
+// asked for: it is in the feed already, and is left out of what is returned.
+// The caller holds f.mu.
+func (f *Feed) sees(now []ntconsole.Entry, places ...*place) []ntconsole.Entry {
+	for _, l := range f.ended {
+		id := identity(f.pending[l.i])
+		now = slices.DeleteFunc(now, func(e ntconsole.Entry) bool { return identity(e) == id })
+	}
+	for _, p := range places {
+		if p.block != pendingBlock || p.line >= len(f.pending) {
+			continue
+		}
+		was := p.line
+		id := identity(f.pending[was])
+		if i := slices.IndexFunc(now, func(e ntconsole.Entry) bool { return identity(e) == id }); i >= 0 {
+			p.line = i
+		}
+		for _, l := range f.ended {
+			if l.i == was {
+				*p = l.at
+			}
+		}
+	}
+	f.pending, f.ended = now, f.ended[:0]
+	return now
 }
 
 // newFeed returns a Feed that holds max lines, 10,000 when that is zero or
@@ -258,6 +307,11 @@ func (f *Feed) logged(e ntconsole.Entry) {
 			mark: len(e.Mark()),
 		})
 	})
+	for i, was := range f.pending {
+		if identity(was) == identity(e) {
+			f.ended = append(f.ended, endedLine{i, place{b.id, b.base + len(b.text) - 1}})
+		}
+	}
 	if alone {
 		f.out = nil
 	}
@@ -362,10 +416,13 @@ func (b *Block) Replace(lines ...ntconsole.Line) {
 	})
 }
 
-// Update changes the block's Info: several fields, seen as one change. fn runs
-// with the feed locked, so it must be quick and must not use the feed or its
-// blocks. A title can be changed, but not added to a plain block or taken from
-// one that has it.
+// Update changes the block's Info: several fields, seen as one change. A title
+// can be changed, but not added to a plain block or taken from one that has it.
+//
+// fn runs with the feed locked, so it must be quick, and it must not use the
+// feed or its blocks, nor print to the log, which passes its lines on to the
+// feed: with [ntconsole.Log.Add], Ctx.Out or any other writer of it. Each of
+// those would wait for ever.
 func (b *Block) Update(fn func(*Info)) {
 	b.change(func() {
 		i := b.info
@@ -378,6 +435,9 @@ func (b *Block) Update(fn func(*Info)) {
 			r.states[b.info.State]--
 			r.states[i.State]++
 			r.rename(b.info.Title, i.Title)
+		}
+		if i.Open && !b.info.Open {
+			b.feed.opens++
 		}
 		b.info = i
 	})

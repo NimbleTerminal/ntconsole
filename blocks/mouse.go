@@ -50,12 +50,14 @@ type selection struct {
 type hitWhere uint8
 
 const (
-	hitOutside hitWhere = iota // not in the area
-	hitEmpty                   // in the area, with no rows shown
-	hitRow                     // on a row, or a blank row above them
-	hitMore                    // on the "more below" marker
-	hitAbove                   // above the rows (the frame's top edge)
-	hitBelow                   // below them: the list or prompt rows, the bottom edge
+	hitOutside    hitWhere = iota // not in the area
+	hitEmpty                      // in the area, with no rows shown
+	hitRow                        // on a row
+	hitBlank                      // on a blank row above them
+	hitUnfinished                 // on a line of the log that is still being written
+	hitMore                       // on the "more below" marker
+	hitAbove                      // above the rows (the frame's top edge)
+	hitBelow                      // below them: the list or prompt rows, the bottom edge
 )
 
 // drawnAs returns what s, a Screen this Console returned, shows: one of the
@@ -74,8 +76,9 @@ func (c *Console) drawnAs(s ntconsole.Screen) *drawn {
 }
 
 // hit maps cell (x, y) of s, drawn in w×h cells in frame f, to a part of the
-// row there. Above the rows it is the start of the topmost, below them the end
-// of the lowest, and past a row's text its end. y may be outside the area.
+// row there. Above the rows it is the start of the topmost, below them and on
+// an unfinished line the end of the lowest, and past a row's text its end. y may
+// be outside the area.
 func (c *Console) hit(s ntconsole.Screen, w, h int, f *ntconsole.Frame, x, y int) (part, hitWhere) {
 	iw, ih := f.Inner(w, h)
 	if iw != w || ih != h {
@@ -106,11 +109,11 @@ func (c *Console) hit(s ntconsole.Screen, w, h int, f *ntconsole.Frame, x, y int
 	case y < 0:
 		return rows[0].start(), hitAbove
 	case pending:
-		return rows[len(rows)-1].end(), hitRow
+		return rows[len(rows)-1].end(), hitUnfinished
 	case y > bottom:
 		return rows[len(rows)-1].end(), hitBelow
 	case y < top:
-		return rows[0].start(), hitRow
+		return rows[0].start(), hitBlank
 	}
 	return rows[y-top].part(x), hitRow
 }
@@ -339,16 +342,17 @@ func (c *Console) press(ev ntconsole.Mouse, s ntconsole.Screen, w, h int, f *ntc
 		sel.spent = true
 		c.pos = position{}
 		return
-	case hitRow:
+	case hitRow, hitBlank, hitUnfinished:
 	default:
 		return
 	}
 	sel.dragging = true
-	switch sel.clicks {
-	case 1:
-		if p.at.line == lineTitle || p.at.line == lineShared {
+	switch {
+	case sel.clicks == 1:
+		if where == hitRow && (p.at.line == lineTitle || p.at.line == lineShared) {
 			sel.title, sel.titled, sel.spent = p.at, true, true
 		}
+	case where == hitUnfinished: // it cannot be selected yet
 	default:
 		p = c.widen(p, sel.clicks == 3)
 		sel.on = sel.clicks == 3 || p.a < p.b
@@ -396,7 +400,7 @@ func (c *Console) drag(ev ntconsole.Mouse, s ntconsole.Screen, w, h int, f *ntco
 		c.scroll(s, sel.edge)
 	}
 	if p != sel.anchor {
-		sel.on = true
+		sel.on, sel.titled = true, false // no click, whatever becomes of the selection
 	}
 	sel.head = p
 }

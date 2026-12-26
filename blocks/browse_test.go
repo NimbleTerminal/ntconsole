@@ -787,3 +787,76 @@ func TestHintFits(t *testing.T) {
 		}
 	}
 }
+
+// Browsing from the middle of a long block shows its title. The view goes back
+// to where it was with the prompt, or with the lines.
+func TestBrowseFromLongBlock(t *testing.T) {
+	for _, back := range []bool{false, true} {
+		var c *Console
+		var b *Block
+		var want []string
+		begin := func() {
+			c = newCon(t, 32, 9)
+			steps(c, 3, 0)
+			b = c.Feed.Add(Info{Title: "story", Open: true, State: Running})
+			addLines(b, 40)
+			if back {
+				press(c, "pgup", "pgup")
+			}
+			want = rows(c)
+			press(c, "ctrl+o")
+			if got := rowOf(c, "▾"); got != 0 {
+				t.Fatalf("the title is on row %d:\n%s", got, strings.Join(rows(c), "\n"))
+			}
+		}
+		same := func(what string) {
+			t.Helper()
+			if got := rows(c); !slices.Equal(got[:8], want[:8]) {
+				t.Errorf("back %v, %s:\n%s\nwant:\n%s", back, what, strings.Join(got, "\n"), strings.Join(want, "\n"))
+			}
+		}
+
+		begin()
+		press(c, "esc")
+		same("esc")
+
+		begin()
+		press(c, "x")
+		same("typing")
+
+		begin()
+		press(c, "down")
+		same("down")
+
+		begin()
+		press(c, "ctrl+c")
+		same("ctrl+c")
+		wantCopy(t, c, b.Text())
+
+		begin()
+		press(c, "right")
+		same("right")
+		press(c, "ctrl+c")
+		same("right, ctrl+c")
+		wantCopy(t, c, strings.TrimSpace(want[0]))
+
+		begin()
+		press(c, "right", "esc")
+		if got := rowOf(c, "▾"); got != 0 {
+			t.Errorf("back %v: esc leaves the lines with the title on row %d", back, got)
+		}
+		press(c, "esc")
+		same("right, esc, esc")
+
+		// Not once it was scrolled since, or something else was marked.
+		for _, k := range []string{"pgdown", "up"} {
+			begin()
+			press(c, k)
+			stays := rows(c)
+			press(c, "x")
+			if got := rows(c); !slices.Equal(got[:8], stays[:8]) {
+				t.Errorf("back %v, %s and typing:\n%s\nwant:\n%s", back, k, strings.Join(got, "\n"), strings.Join(stays, "\n"))
+			}
+		}
+	}
+}

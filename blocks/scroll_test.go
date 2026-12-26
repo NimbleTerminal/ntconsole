@@ -428,3 +428,124 @@ func TestDropWhileScrolledBack(t *testing.T) {
 	steps(c, 20, 0)
 	wantFollowing(t, c, true)
 }
+
+// A block that grows or opens in a scrolled view pushes what is under it down,
+// and nothing above it moves.
+func TestGrowingInViewHoldsStill(t *testing.T) {
+	open := func(i *Info) { i.State, i.Open = Failed, true }
+	for _, tt := range []struct {
+		name  string
+		start func(t *testing.T, c *Console) (grow func())
+		still int    // the rows from the top that stay
+		then  string // the row after them
+	}{
+		{"writes on", func(_ *testing.T, c *Console) func() {
+			b := c.Feed.Add(Info{Title: "compile", State: Running, Open: true})
+			addLines(b, 4)
+			steps(c, 6, 0)
+			press(c, "ctrl+home")
+			return func() { addLines(b, 4) }
+		}, 5, "  compile line 0"},
+		{"writes on, one row at a time", func(_ *testing.T, c *Console) func() {
+			steps(c, 2, 0)
+			b := c.Feed.Add(Info{Title: "compile", State: Running, Open: true})
+			steps(c, 9, 0)
+			press(c, "ctrl+home", "shift+down")
+			return func() {
+				for range 20 {
+					addLines(b, 1)
+					c.Screen()
+				}
+			}
+		}, 1, "▾ … compile"},
+		{"opened by its Info", func(_ *testing.T, c *Console) func() {
+			bs := steps(c, 14, 4)
+			press(c, "ctrl+home")
+			return func() { bs[3].Update(open) }
+		}, 3, "▾ ✗ step 3"},
+		{"writes on after a click", func(t *testing.T, c *Console) func() {
+			bs := steps(c, 7, 2)
+			newPointer(t, c).click(6, rowOf(c, "step 3"))
+			return func() { addLines(bs[3], 6) }
+		}, 6, "  step 3 line 0"},
+		{"opened while browsing", func(_ *testing.T, c *Console) func() {
+			bs := steps(c, 12, 4)
+			press(c, "ctrl+o", "up", "up", "up", "up", "up", "up") // up to step 5; from step 4 on is in view
+			return func() { bs[6].Update(open) }
+		}, 2, "▾ ✗ step 6"},
+	} {
+		c := newCon(t, 32, 9)
+		grow := tt.start(t, c)
+		was := rows(c)
+		grow()
+		got := rows(c)
+		if !slices.Equal(got[:tt.still], was[:tt.still]) || got[tt.still] != tt.then || got[7] != moreBelow {
+			t.Errorf("%s:\n%s\nfrom:\n%s", tt.name, strings.Join(got, "\n"), strings.Join(was, "\n"))
+		}
+	}
+}
+
+// A view scrolled back into a line that is still being written stays there, as
+// in the plain console, also when the line ends.
+func TestUnfinishedLineHoldsStill(t *testing.T) {
+	const w, h = 20, 8
+	c, m := newCon(t, w, h), plainModel(t, w, h)
+	rng := rand.New(rand.NewPCG(5, 6))
+	unfinished, seen := false, 0
+	for i := range 4000 {
+		what := ""
+		switch n := rng.IntN(12); {
+		case n < 3:
+			what = strings.Repeat("some words here ", rng.IntN(7))
+			unfinished = unfinished || what != ""
+			if n == 0 && unfinished {
+				what += "end\n"
+				unfinished = false
+			}
+			fmt.Fprint(c.Ctx().Out, what)
+			fmt.Fprint(m.Ctx().Out, what)
+		case n == 3 && !unfinished: // or it would go above that line
+			what = fmt.Sprint("line ", i)
+			c.Log.Add(ntconsole.KindOutput, what)
+			m.Log.Add(ntconsole.KindOutput, what)
+		case n > 4:
+			what = []string{"shift+up", "shift+up", "shift+up", "shift+down", "pgup", "pgdown", "ctrl+end"}[n-5]
+			press(c, what)
+			m.Update(key(what))
+		}
+		if unfinished && !m.Screen().Following {
+			seen++
+		}
+		if got, want := rows(c), rowsOf(m.Screen(), w, h); !slices.Equal(got, want) {
+			t.Fatalf("step %d, %q:\n%s\nwant:\n%s", i, what, strings.Join(got, "\n"), strings.Join(want, "\n"))
+		}
+	}
+	if seen < 200 {
+		t.Errorf("only %d steps were scrolled back over an unfinished line", seen)
+	}
+}
+
+// The other unfinished lines are known apart when one of them ends.
+func TestUnfinishedLinesHoldStill(t *testing.T) {
+	c := newCon(t, 20, 8)
+	addLines(c.Feed.Add(Info{Title: "pack", Open: true}), 9)
+	a, b := c.Log.Writer(ntconsole.KindOutput), c.Log.Writer(ntconsole.KindOutput)
+	fmt.Fprint(a, "short")
+	fmt.Fprint(b, strings.Repeat("some words here ", 12))
+	press(c, "shift+up", "shift+up")
+	want := rows(c)
+	if !strings.Contains(want[0], "words here") {
+		t.Fatalf("the view does not begin in the long line:\n%s", strings.Join(want, "\n"))
+	}
+	for _, end := range []func(){
+		func() { fmt.Fprintln(a) },
+		func() { c.Feed.Add(Info{Title: "sounds"}) },
+		func() { fmt.Fprintln(b) },
+		func() { steps(c, 5, 0) },
+	} {
+		end()
+		if got := rows(c); !slices.Equal(got, want) {
+			t.Fatalf("moved to:\n%s\nfrom:\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
+		}
+	}
+}

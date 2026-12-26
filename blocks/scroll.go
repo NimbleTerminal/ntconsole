@@ -6,7 +6,9 @@ import "nimbleterminal.dev/ntconsole"
 
 // Scrolling is by rows, and as in the plain console: following, the newest row
 // is on the lowest row there is for blocks; scrolled back, the "more below"
-// marker takes that one, and the view holds still while output arrives.
+// marker takes that one, and the view holds still while output arrives. A
+// block can also grow, open or close in the middle of the view: what is above
+// it stays where it is.
 
 // rowAt is one row of what is shown: the i-th of the line at p.
 type rowAt struct {
@@ -19,12 +21,20 @@ func (r rowAt) less(q rowAt) bool { return r.p.less(q.p) || r.p == q.p && r.i < 
 // position is where a view is scrolled to: the last row it shows, or the
 // newest while back is false. A line has other rows at another width, where
 // the row is found again by what it shows.
+//
+// While the width, the room and the level of detail stay as they were, it is
+// the first row that stays, and the last one follows from it.
 type position struct {
 	back bool
 	at   rowAt
 	w    int  // the width that at.i is for
 	off  int  // the byte the row begins with
 	end  bool // it was the line's last row
+
+	top    rowAt
+	room   int // 0 when the first row is not known: following, before a frame is drawn
+	detail Detail
+	opens  int // Feed.opens at the last frame drawn while following
 }
 
 // scrollAll is a distance past either end of what is shown.
@@ -165,15 +175,45 @@ func (v view) find(pos position) (r rowAt, ok bool) {
 	return rowAt{p, i}, true
 }
 
+// stays reports whether the row the view began with is still shown, in a view
+// of the same size and level of detail.
+func (p position) stays(v view, room int) bool {
+	q, ok := v.resolve(p.top.p)
+	return ok && q == p.top.p && p.room == room && p.w == v.w && p.detail == v.detail
+}
+
+// lowest is the last row of a view scrolled back. ok is false when nothing is
+// shown.
+func (c *Console) lowest(v view, room int) (r rowAt, ok bool) {
+	if !c.pos.stays(v, room) {
+		return v.find(c.pos)
+	}
+	top := c.pos.top
+	top.i = min(top.i, v.count(top.p)-1)
+	r, _ = v.move(top, page(room)-1)
+	return r, true
+}
+
+// hold stops following when the Info of a block has opened it while the user
+// browses: that does not move the view.
+func (c *Console) hold(v view) {
+	if !c.mark.on || c.pos.back || c.pos.opens == v.feed.opens || !c.pos.stays(v, c.pos.room) {
+		return
+	}
+	r, _ := c.lowest(v, c.pos.room)
+	c.settle(v, v.fill(r, page(c.pos.room)), c.pos.room)
+}
+
 // settle scrolls to r, the last row of a view scrolled back, or follows when
 // that shows as much.
-func (c *Console) settle(v view, r rowAt) {
+func (c *Console) settle(v view, r rowAt, room int) {
 	last, _ := v.lastRow()
 	if q, _ := v.move(r, 1); q == last {
 		c.pos = position{}
 		return
 	}
-	c.pos = position{back: true, at: r, w: v.w, end: r.i == v.count(r.p)-1}
+	c.pos = position{back: true, at: r, w: v.w, end: r.i == v.count(r.p)-1, room: room, detail: v.detail}
+	c.pos.top, _ = v.move(r, -(page(room) - 1))
 	if r.p.line >= 0 {
 		c.pos.off = v.wrap(r.p).rows[r.i].a
 	}
@@ -186,14 +226,14 @@ func (c *Console) fit(v view, room int) {
 		return
 	}
 	was := c.pos
-	r, ok := v.find(was)
+	r, ok := c.lowest(v, room)
 	if !ok {
 		c.pos = position{}
 		return
 	}
-	q := v.fill(r, page(room))
-	c.settle(v, q)
-	if c.pos.back && q == r && r.p == was.at.p {
+	r = v.fill(r, page(room))
+	c.settle(v, r, room)
+	if q, _ := v.find(was); c.pos.back && q == r && r.p == was.at.p {
 		// The same row, though it may be another now that the width is. What
 		// it was scrolled to stays what to look for, or changing the width
 		// back and forth would move the view a little each time.
@@ -205,6 +245,7 @@ func (c *Console) fit(v view, room int) {
 // scrollBy scrolls delta rows, back when negative, in room rows. It stops at
 // the oldest page, and follows again at the newest.
 func (c *Console) scrollBy(v view, room, delta int) {
+	c.mark.home = nil
 	r, ok := v.lastRow()
 	if !ok || delta >= scrollAll || delta > 0 && !c.pos.back {
 		c.pos = position{}
@@ -215,14 +256,14 @@ func (c *Console) scrollBy(v view, room, delta int) {
 		p, _ := v.first()
 		r = rowAt{p, 0}
 	case c.pos.back:
-		r, _ = v.find(c.pos)
+		r, _ = c.lowest(v, room)
 		r, _ = v.move(r, delta)
 	default:
 		// Following shows as many rows as a view scrolled to one row above
 		// the last one, and the marker.
 		r, _ = v.move(r, delta-1)
 	}
-	c.settle(v, v.fill(r, page(room)))
+	c.settle(v, v.fill(r, page(room)), room)
 }
 
 // window is the first and the last row in view, and how many fit there. ok is
@@ -234,7 +275,7 @@ func (c *Console) window(v view, room int) (top, bottom rowAt, n int, ok bool) {
 	}
 	if c.pos.back {
 		n = page(room)
-		bottom, _ = v.find(c.pos)
+		bottom, _ = c.lowest(v, room)
 	}
 	top, _ = v.move(bottom, -(n - 1))
 	return top, bottom, n, true
@@ -277,6 +318,7 @@ func (v view) height(p place, limit int) int {
 // the n rows from it on would not fit: they all show, or as many as there is
 // room for.
 func (c *Console) align(v view, at rowAt, r, n, room int) {
+	c.mark.home = nil
 	bottom := func(size int) rowAt {
 		top := r
 		if top+n > size {
@@ -290,7 +332,7 @@ func (c *Console) align(v view, at rowAt, r, n, room int) {
 		c.pos = position{}
 		return
 	}
-	c.settle(v, v.fill(bottom(page(room)), page(room)))
+	c.settle(v, v.fill(bottom(page(room)), page(room)), room)
 }
 
 // SetOpen opens or closes a block, as by hand: that beats the level of detail

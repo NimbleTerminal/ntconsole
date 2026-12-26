@@ -72,4 +72,4 @@ Output from another goroutine arrives when nothing else is happening, so the pro
 
 ## Reading the log
 
-`con.Log.Entries()` returns the lines held, for a command that saves or copies them. `con.Log.Observe(fn)` calls `fn` with each new line as it is finished, and `con.Log.Pending()` returns the ones that are not. It runs with the log locked, so `fn` must be quick and must not use the log itself.
+`con.Log.Entries()` returns the lines held, for a command that saves or copies them. `con.Log.Pending()` returns the ones still being written. `con.Log.Observe(fn)` calls `fn` with each new line as it is finished. `fn` runs with the log locked, so it must be quick and must not use the log itself.

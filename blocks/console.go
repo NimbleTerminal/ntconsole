@@ -154,7 +154,13 @@ func (c *Console) begin() view {
 	pending := c.Log.Pending()
 	c.Feed.mu.Lock()
 	c.notice()
-	return c.view(pending)
+	places := []*place{&c.pos.at.p, &c.pos.top.p}
+	if h := c.mark.home; h != nil {
+		places = append(places, &h.at.p, &h.top.p)
+	}
+	v := c.view(c.Feed.sees(pending, places...))
+	c.hold(v)
+	return v
 }
 
 // notice looks for a line entered while the Model has a key: whoever calls may
@@ -180,7 +186,7 @@ func (c *Console) Update(k ntconsole.Key) (handled bool) {
 	}
 	if isKey(k, 0, ntconsole.KeyEsc) && c.HasSelection() {
 		c.ClearSelection() // before anything else that esc ends
-		c.showMark()
+		c.showMark(false)
 		return true
 	}
 	if isKey(k, ntconsole.ModCtrl, 'c') && c.HasSelection() {
@@ -188,8 +194,7 @@ func (c *Console) Update(k ntconsole.Key) (handled bool) {
 		if text, ok := c.Selection(); ok {
 			c.copyText(text)
 		}
-		c.ClearSelection()
-		c.mark = mark{}
+		c.stopBrowsing(false)
 		return true
 	}
 	if c.Keys.Detail.Matches(k) {
@@ -255,13 +260,16 @@ func (c *Console) Screen() ntconsole.Screen {
 	room := c.room(s)
 	c.fit(v, room)
 	c.holdMark(v, room)
+	top, bottom, _, ok := c.window(v, room)
 	if c.pos.back {
 		s.Following = false
 		room-- // the marker
+	} else {
+		c.pos = position{top: top, w: v.w, room: room, detail: v.detail, opens: v.feed.opens}
 	}
 	var rows []row
-	if _, r, _, ok := c.window(v, room); ok {
-		rows = v.above(r.p, r.i, room)
+	if ok {
+		rows = v.above(bottom.p, bottom.i, room)
 	}
 	if start, end, ok := c.selected(v); ok {
 		markSelected(rows, start, end)

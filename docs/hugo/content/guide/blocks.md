@@ -54,6 +54,8 @@ Run: func(ctx *ntconsole.Ctx, inv ntconsole.Invocation) error {
 
 `con.Feed` and its blocks can be used from any goroutine, and a change wakes your program as a new line in the log does.
 
+The function given to `Update` runs with the blocks locked, so it should only set fields. If it prints to `ctx.Out` or the log, or uses the feed or a block, the program hangs.
+
 | `Info` | Is |
 | --- | --- |
 | `Title` | the block's row. Without one, a block is plain text that never closes |
@@ -93,9 +95,13 @@ In `Summary`, the build above is:
 
 Opening or closing a block by hand counts for more than the level, until another level is chosen. `con.SetOpen` does the same from code, and scrolls to the block it opens.
 
+Once scrolled back, the view holds still. A block in it that grows, or that its `Info` opens, pushes down what is under it.
+
 ## Browsing with the keys
 
 Alt+up, or ctrl+o, leaves the prompt and marks the newest block. From there the arrows move, enter opens, and ctrl+c copies. [Keys and mouse]({{< relref "keys#blocks" >}}) has the whole list, and the prompt's row shows the keys that work. Typing goes back to the prompt.
+
+In the middle of a long block, this first shows the block's title. The view returns to where you were reading when you go into the block's lines or leave, unless you scrolled or marked something else.
 
 `con.Busy()` is true while browsing and while a block is marked. Check it before you use esc for something of your own, as in [Putting it in a game]({{< relref "hosting#esc" >}}).
 
