@@ -138,6 +138,6 @@ if json.Unmarshal(saved, &p) == nil {
 
 ## What it holds
 
-`Options.LogMax` limits the lines in the blocks too, and titles count. Past it, whole blocks go, oldest first. A block over the limit by itself loses its oldest lines, and says how many. Writing to a block that is gone does nothing.
+`Options.LogMax` limits the lines in the blocks too, and titles count. Past it, the oldest lines go. A row under a block's title says how many it has lost, and the title goes with the last of its text. Writing to a block that is gone does nothing.
 
 [Limits]({{< relref "limits#blocks" >}}) lists what blocks do not do.

@@ -283,11 +283,11 @@ func checkConsole(t *testing.T, c *Console, w, h int, frame *ntconsole.Frame, lo
 			t.Fatalf("%d rows in room for %d, following %v", n, room, s.Following)
 		}
 	}
-	// The log is drawn as the core draws it, as far back as it is held.
+	// The log is drawn as the core draws it.
 	if plain := c.Model.Screen(); logged && s.Following && plain.Following && !c.hasMark() && !c.HasSelection() {
 		want := ntconsole.Layout(plain, iw, ih)
 		for y, l := range ntconsole.Layout(s, iw, ih) {
-			if above := y < ih-1-room+(room-n); !above && l.Text() != want[y].Text() {
+			if l.Text() != want[y].Text() {
 				t.Fatalf("row %d of %d×%d is %q, the core draws %q", y, iw, ih, l.Text(), want[y].Text())
 			}
 		}

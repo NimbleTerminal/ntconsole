@@ -584,7 +584,7 @@ func TestMarkedBlockGoes(t *testing.T) {
 	for _, keys := range [][]string{{"ctrl+o"}, {"ctrl+o", "right"}, {"ctrl+o", "x"}, {"ctrl+o", "shift+down"}} {
 		c, _ := setup(keys...)
 		c.Screen()
-		add(c.Feed, "1", "2", "3", "4")
+		add(c.Feed, "1", "2", "3", "4", "5")
 		if _, ok := c.Marked(); ok || c.Busy() {
 			t.Errorf("%v: a block that was dropped is marked", keys)
 		}
@@ -604,7 +604,7 @@ func TestMarkedBlockGoes(t *testing.T) {
 		wantMarked(t, c, "a")
 	}
 
-	// The oldest lines of a block over the limit by itself.
+	// The oldest lines of a block, dropped by the limit.
 	c, b := setup("ctrl+o", "right", "down")
 	wantMarked(t, c, "a line 1")
 	addLines(b, 5)

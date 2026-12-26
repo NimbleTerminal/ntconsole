@@ -79,8 +79,7 @@ const defaultFeedMax = 10000
 // through [ntconsole.Log.Changed].
 //
 // It holds at most Options.LogMax lines, a title counting as one. Past that,
-// whole blocks go, oldest first; a block over the limit by itself loses its
-// oldest lines.
+// the oldest lines go, and a title goes with the last line under it.
 type Feed struct {
 	max  int
 	wake func() // called after a change, without the lock
@@ -244,14 +243,16 @@ func (f *Feed) push(b *Block) {
 
 // fit drops what is over the limit. The caller holds f.mu.
 func (f *Feed) fit() {
-	for f.lines > f.max && len(f.blocks) > 1 {
-		f.drop()
-	}
-	if f.lines <= f.max || len(f.blocks) == 0 {
-		return
-	}
-	b := f.blocks[0]
-	if n := min(f.lines-f.max, len(b.text)-1); n > 0 { // it keeps one line, even under a limit of one
+	for f.lines > f.max {
+		b, over := f.blocks[0], f.lines-f.max
+		if over >= len(b.text) && len(f.blocks) > 1 {
+			f.drop()
+			continue
+		}
+		n := min(over, len(b.text)-1) // the last block keeps a line, even under a limit of one
+		if n <= 0 {
+			return
+		}
 		clear(b.text[:n])
 		b.text = b.text[n:]
 		b.base += n

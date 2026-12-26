@@ -148,12 +148,19 @@ func TestStateString(t *testing.T) {
 	}
 }
 
-func TestLimitDropsWholeBlocks(t *testing.T) {
+func TestLimitTakesOldestLines(t *testing.T) {
 	f := quietFeed(10)
 	old := f.Add(Info{Title: "old"})
 	fmt.Fprint(old, "1\n2\n3\n") // 4 lines with its title
 	big := f.Add(Info{Title: "big"})
 	fmt.Fprint(big, strings.Repeat("x\n", 7)) // 8 more
+	wantText(t, old, "3")
+	if got := f.Blocks(); !slices.Equal(got, []*Block{old, big}) || old.lost != 2 || f.lines != 10 {
+		t.Fatalf("%d blocks held, the oldest without %d lines, %d lines in all; want 2, 2, 10", len(got), old.lost, f.lines)
+	}
+
+	// A block goes with the last line of its text.
+	fmt.Fprint(big, "x\n")
 	if got := f.Blocks(); !slices.Equal(got, []*Block{big}) {
 		t.Fatalf("%d blocks held, want only the newest", len(got))
 	}
@@ -165,18 +172,66 @@ func TestLimitDropsWholeBlocks(t *testing.T) {
 	old.Replace(ntconsole.Line{{Text: "x"}})
 	setState(old, Failed)
 	wantText(t, old, "")
-	if old.Info().State != None || f.lines != 8 {
+	if old.Info().State != None || f.lines != 9 {
 		t.Errorf("a block that is gone changed: %+v, %d lines held", old.Info(), f.lines)
 	}
 
-	fmt.Fprint(big, strings.Repeat("y\n", 5)) // 13 lines by itself
+	fmt.Fprint(big, strings.Repeat("y\n", 5)) // 14 lines by itself
 	wantText(t, big, strings.Repeat("x\n", 4)+strings.TrimSuffix(strings.Repeat("y\n", 5), "\n"))
-	if big.lost != 3 || big.base != 3 || f.lines != 10 {
-		t.Errorf("lost %d, first line %d, %d lines held; want 3, 3, 10", big.lost, big.base, f.lines)
+	if big.lost != 4 || big.base != 4 || f.lines != 10 {
+		t.Errorf("lost %d, first line %d, %d lines held; want 4, 4, 10", big.lost, big.base, f.lines)
 	}
 	big.Replace(ntconsole.Line{{Text: "new"}})
-	if big.lost != 0 || big.base != 12 || f.lines != 2 {
-		t.Errorf("replaced: lost %d, first line %d, %d lines held; want 0, 12, 2", big.lost, big.base, f.lines)
+	if big.lost != 0 || big.base != 13 || f.lines != 2 {
+		t.Errorf("replaced: lost %d, first line %d, %d lines held; want 0, 13, 2", big.lost, big.base, f.lines)
+	}
+}
+
+// A block that is still written to keeps its newest lines, however many it has
+// had and whatever comes after it.
+func TestLimitKeepsRunningBlock(t *testing.T) {
+	f := quietFeed(100)
+	b := f.Add(Info{Title: "server", State: Running})
+	for i := range 150 {
+		fmt.Fprintln(b, "request", i)
+	}
+	next := f.Add(Info{Title: "next", State: Running})
+	fmt.Fprint(next, strings.Repeat("x\n", 20))
+	fmt.Fprintln(b, "FATAL")
+	setState(b, Failed)
+	want := ""
+	for i := 73; i < 150; i++ {
+		want += fmt.Sprintln("request", i)
+	}
+	wantText(t, b, want+"FATAL")
+	if b.Info().State != Failed || f.lines != 100 {
+		t.Errorf("the block is %v, %d lines held", b.Info().State, f.lines)
+	}
+}
+
+// Of what is only logged, the feed holds the lines that the log does.
+func TestLimitAsInLog(t *testing.T) {
+	const most = 20
+	l, f := ntconsole.NewLog(most), quietFeed(most)
+	l.Observe(f.logged)
+	for i := range 200 {
+		kind := ntconsole.KindOutput
+		if i%7 == 0 {
+			kind = ntconsole.KindEcho
+		}
+		l.Add(kind, strings.TrimSuffix(strings.Repeat(fmt.Sprintln("line", i), 1+i*i%31), "\n"))
+		var got, want []string
+		for _, b := range f.Blocks() {
+			for j := range b.text {
+				got = append(got, b.at(j).line.Text())
+			}
+		}
+		for _, e := range l.Entries() {
+			want = append(want, e.Text)
+		}
+		if !slices.Equal(got, want) {
+			t.Fatalf("after %d: held %q, the log holds %q", i, got, want)
+		}
 	}
 }
 

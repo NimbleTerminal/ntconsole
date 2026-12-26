@@ -367,6 +367,9 @@ func TestSelectionSurvives(t *testing.T) {
 	p.drag(8, rowOf(c, "b line 1"))
 	wantSelection(t, c, "line 1\na line 2\nb\nb line 0\nb line")
 	c.Feed.Add(Info{Title: "c"})
+	c.Feed.Add(Info{Title: "c"})
+	wantSelection(t, c, "a line 2\nb\nb line 0\nb line")
+	c.Feed.Add(Info{Title: "c"})
 	wantSelection(t, c, "b\nb line 0\nb line")
 	p.release(8, 0)
 	wantCopy(t, c, "b\nb line 0\nb line")
@@ -378,7 +381,7 @@ func TestSelectionSurvives(t *testing.T) {
 		t.Error("a selection of nothing that is left")
 	}
 
-	// Its oldest lines, dropped from a block over the limit by itself.
+	// Its oldest lines, dropped by the limit.
 	c, _, p = setup(7)
 	c.Clear()
 	b := c.Feed.Add(Info{Title: "big", Open: true})
