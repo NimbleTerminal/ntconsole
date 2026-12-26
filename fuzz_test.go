@@ -22,7 +22,7 @@ import (
 // and zero-width characters, and bytes that are not UTF-8.
 var hostile = []string{
 	"", " ", "hello, world", "a\tb\r\nc\n\nd\n", "\x1b[31mred\x1b[m\x1b]0;title\a", "\u009b31mred",
-	"\x9b31m\x80", "日本語 テキスト", "e\u0301\u0301 \u200d \ufe0f", "👩‍👩‍👧‍👦🇺🇸☺\ufe0f", "\xff\xfe\xc3", "a\xc3 b\xe6\x11", "\u2028\u202e\u200b",
+	"\x9b31m\x80", "日本語 テキスト", "e\u0301\u0301 \u200d \ufe0f", "👩‍👩‍👧‍👦🇺🇸☺\ufe0f", "\xff\xfe\xc3", "a\xc3 b\xe6\x11", "\u2028\u202e\u200b", "\xba\ufe0f\ufe0f",
 }
 
 // noControls fails if text would send a terminal a control character.

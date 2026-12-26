@@ -213,6 +213,13 @@ func SkipRep(cs []Cell) []Cell {
 func FirstGrapheme(s string) (g string, w int) {
 	g, w = ansi.FirstGraphemeCluster(s, ansi.GraphemeWidth)
 	if g != "" && utf8.ValidString(g) {
+		// The emoji selector makes a character two cells wide, but there is
+		// none if g begins with one that has no width: a mark by itself.
+		if strings.Contains(g, "\ufe0f") {
+			if _, n := utf8.DecodeRuneInString(g); ansi.StringWidth(g[:n]) == 0 {
+				w = 0
+			}
+		}
 		return g, w
 	}
 	n := 0 // the bytes of g before the first that is not UTF-8

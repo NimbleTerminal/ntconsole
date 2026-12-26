@@ -13,6 +13,12 @@ Added:
 - `teaconsole.Copy` takes anything with a `TakeCopy` method, a `Model` as
   before.
 
+Fixed:
+
+- Emoji selectors with no character to join, as after a byte that is not
+  UTF-8, were counted as two cells, and a framed row could be drawn one cell
+  too wide.
+
 ## v0.1.1 (2026-12-23)
 
 Fixed, all found by the new fuzz targets:

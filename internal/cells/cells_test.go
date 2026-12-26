@@ -84,6 +84,21 @@ func TestRunSkipsZeroWidth(t *testing.T) {
 	}
 }
 
+// Combining marks with nothing before them to join have no width, the one that
+// asks for an emoji included.
+func TestLooseMarksHaveNoWidth(t *testing.T) {
+	for _, s := range []string{"\ufe0f", "\ufe0f\ufe0f", "\u0358\ufe0f", "\u200d\ufe0f", "\u0301"} {
+		if got := Width(Append(nil, s, 0, 0)); got != 0 {
+			t.Errorf("%+q is %d cells wide, want 0", s, got)
+		}
+	}
+	for s, want := range map[string]int{"☺\ufe0f": 2, "#\ufe0f\u20e3": 2, "e\u0301": 1, "👩\u200d👦": 2} {
+		if got := Width(Append(nil, s, 0, 0)); got != want {
+			t.Errorf("%+q is %d cells wide, want %d", s, got, want)
+		}
+	}
+}
+
 func TestRunIsOfOneRole(t *testing.T) {
 	cs := Append(Append(nil, "ab", 0, 1), "cd", 2, 3)
 	var got []string

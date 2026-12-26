@@ -501,3 +501,18 @@ func TestLayoutDropsLoneZeroWidths(t *testing.T) {
 		t.Errorf("got %q, want %q", got, want)
 	}
 }
+
+// Marks after a byte that is not UTF-8 have no character to join. Drawn, they
+// would join the \ufffd that stands for the byte, and a frame's row be too wide.
+func TestLooseMarksAfterInvalidByte(t *testing.T) {
+	m, err := New(Options{Prompt: "> "})
+	if err != nil {
+		t.Fatal(err)
+	}
+	m.Update(Key{Paste: true, Text: "\xba\ufe0f\ufe0f"})
+	rows := LayoutFramed(m.Screen(), 12, 5, &Frame{Title: "x"})
+	if got := rows[3].Text(); got != "│> \ufffd       │" {
+		t.Errorf("the prompt's row is %+q", got)
+	}
+	checkRows(t, rows, 12, 5)
+}
