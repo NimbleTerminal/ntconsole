@@ -77,6 +77,10 @@ func sample(t *testing.T) (*Feed, []*Block) {
 
 func fillSample(t *testing.T, f *Feed) []*Block {
 	f.logged(entry(t, ntconsole.KindEcho, "> /build all"))
+	return fillSampleBlocks(f)
+}
+
+func fillSampleBlocks(f *Feed) []*Block {
 	fetch := f.Add(Info{Title: "fetch sprites", Note: "0.4 s", State: Done})
 	maps := f.Add(Info{Title: "compile maps", Note: "2.1 s", State: Failed, Open: true})
 	pack := f.Add(Info{Title: "pack sounds", Note: "61%", State: Running})

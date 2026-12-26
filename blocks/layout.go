@@ -4,6 +4,7 @@ package blocks
 
 import (
 	"math"
+	"slices"
 	"strconv"
 
 	"nimbleterminal.dev/ntconsole"
@@ -22,6 +23,7 @@ const (
 	Summary
 	// Verbose shows all text.
 	Verbose
+	numDetails
 )
 
 // String names the level: "normal", "summary" or "verbose".
@@ -364,7 +366,8 @@ func (v view) row(p place, i int) row {
 	}
 	l, ln, in := v.wrap(p), v.line(p), v.inset(p)
 	s := l.rows[i]
-	cs := rep(cells.Spaces(in))
+	cs := make([]cells.Cell, 0, in+ln.mark+s.b-s.a)
+	cs = rep(append(cs, cells.Spaces(in)...))
 	if ln.mark > 0 && i > 0 {
 		if mark := lineCells(nil, ln.line, 0, ln.mark); cells.Width(mark) < v.w-in {
 			cs = append(cs, rep(mark)...)
@@ -429,7 +432,7 @@ func (v view) sharedCells(r *run) ([]cells.Cell, int) {
 	// Each title after the first takes two cells or more, with its comma, so
 	// these are enough to fill the row.
 	some := r.title(v.w/2 + 2)
-	return v.titleRow(foldMark(r.open), r.state(), some, r.titleLen(), r.note())
+	return v.titleRow(foldMark(r.open), r.state(), some, titlesLen(r.titles), r.note())
 }
 
 func foldMark(open bool) rune {
@@ -499,4 +502,20 @@ func thousands(n int) string {
 		s = s[:i] + "," + s[i:]
 	}
 	return s
+}
+
+// above returns the n rows that end with the i-th of the line at p, the oldest
+// first, or fewer when there are no more.
+func (v view) above(p place, i, n int) []row {
+	out := make([]row, 0, max(0, n))
+	for ok := true; ok && len(out) < n; {
+		for ; i >= 0 && len(out) < n; i-- {
+			out = append(out, v.row(p, i))
+		}
+		if p, ok = v.prev(p); ok {
+			i = v.count(p) - 1
+		}
+	}
+	slices.Reverse(out)
+	return out
 }

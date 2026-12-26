@@ -91,6 +91,7 @@ type Feed struct {
 	nextID int
 	lines  int    // the sum of the blocks' costs
 	out    *Block // the plain block the log's next line goes to; nil to begin one
+	echoes int    // the entered lines logged so far
 }
 
 // newFeed returns a Feed that holds max lines, 10,000 when that is zero or
@@ -241,6 +242,9 @@ func (f *Feed) clear() {
 func (f *Feed) logged(e ntconsole.Entry) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	if e.Kind == ntconsole.KindEcho {
+		f.echoes++
+	}
 	alone := e.Kind == ntconsole.KindEcho || e.Kind == ntconsole.KindRemote
 	if alone || f.out == nil {
 		f.out = &Block{feed: f}
@@ -524,6 +528,7 @@ func (r *run) title(most int) string {
 		ts = ts[:most]
 	}
 	var out strings.Builder
+	out.Grow(titlesLen(ts))
 	for i, t := range ts {
 		if i > 0 {
 			out.WriteString(", ")
@@ -536,10 +541,10 @@ func (r *run) title(most int) string {
 	return out.String()
 }
 
-// titleLen is the length of title(0).
-func (r *run) titleLen() int {
-	n := max(0, 2*(len(r.titles)-1))
-	for _, t := range r.titles {
+// titlesLen is the length of the title that ts make.
+func titlesLen(ts []titleCount) int {
+	n := max(0, len(", ")*(len(ts)-1))
+	for _, t := range ts {
 		n += len(t.title)
 		if t.n > 1 {
 			n += len(" ×")

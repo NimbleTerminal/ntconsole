@@ -54,14 +54,18 @@ func Append(dst []Cell, text string, off int, role uint8) []Cell {
 // and the cells after it. A grapheme with no width is left out of the text: it
 // has nothing of its own to show, and would join the one drawn before it.
 func Run(cs []Cell) (text string, role uint8, rest []Cell) {
-	var b strings.Builder
 	role = cs[0].Role
-	n := 0
+	n, size := 0, 0
 	for n < len(cs) && cs[n].Role == role {
-		if cs[n].W > 0 {
-			b.WriteString(cs[n].G)
-		}
+		size += len(cs[n].G)
 		n++
+	}
+	var b strings.Builder
+	b.Grow(size)
+	for _, c := range cs[:n] {
+		if c.W > 0 {
+			b.WriteString(c.G)
+		}
 	}
 	return b.String(), role, cs[n:]
 }
@@ -100,7 +104,7 @@ func Truncate(cs []Cell, w int) []Cell {
 // line, that fits in w cells. It is Truncate of Append, but reads no more of
 // text than it returns.
 func Fit(text string, off int, role uint8, w int) []Cell {
-	var cs []Cell
+	cs := make([]Cell, 0, max(0, min(w, len(text))))
 	for used := 0; text != ""; {
 		g, _ := FirstGrapheme(text)
 		n := len(cs)

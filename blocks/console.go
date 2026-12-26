@@ -1,0 +1,247 @@
+// Copyright (c) 2026 Neomantra Corp.
+
+// Package blocks is a console whose output is made of blocks: each has a
+// title, a state and some text, and opens and closes with a click or a key.
+//
+// A [Console] is used as an [ntconsole.Model] is. What commands print shows as
+// plain text, and a program adds a block to [Console.Feed] for anything that
+// deserves a title:
+//
+//	b := con.Feed.Add(blocks.Info{Title: "compile maps", State: blocks.Running})
+//	fmt.Fprintln(b, "hall-3.txt: ok")
+//	b.Update(func(i *blocks.Info) { i.State, i.Note = blocks.Done, "2.1 s" })
+package blocks
+
+import (
+	"nimbleterminal.dev/ntconsole"
+	"nimbleterminal.dev/ntconsole/internal/cells"
+)
+
+// KeyMap is the keys that can be changed. New fills it in.
+type KeyMap struct {
+	// Browse starts browsing the blocks: "alt+up", and "ctrl+o" for terminals
+	// that do not send alt.
+	Browse ntconsole.Binding
+	// Detail goes to the next level of detail: "ctrl+t".
+	Detail ntconsole.Binding
+}
+
+// Console is an [ntconsole.Model] that shows blocks in place of its log. It has
+// the Model's methods, and those it has of its own mean the same. Like a Model
+// it is for one goroutine; its Feed, its Log and the writers from its Ctx are
+// safe from others.
+type Console struct {
+	*ntconsole.Model
+	Feed *Feed
+	Keys KeyMap
+
+	// CopyOnRelease makes the end of a drag copy the selection, as the plain
+	// console does. New sets it. Without it, ctrl+c copies.
+	CopyOnRelease bool
+
+	reserved ntconsole.Actions
+	detail   Detail
+	w, h     int // the cells inside the frame, from SetSize; 0 until known
+	cache    rowCache
+
+	frames [4]*drawn // the last Screens returned, the newest at frame
+	frame  int
+
+	passing bool // the Model has a key, and may run a command
+	echoes  int  // Feed.echoes when that was last looked at
+}
+
+// drawn is a Screen that was returned: rows[i] is what s.Log[i] shows.
+type drawn struct {
+	s    ntconsole.Screen
+	rows []row
+}
+
+// New is [ntconsole.New]: the error is only that of loading the history, and
+// the Console works all the same. Options.LogMax also caps the lines the Feed
+// holds, where zero or less means 10,000.
+//
+// A Console shows only its prompt until it is told its size with
+// [Console.SetSize], because blocks cannot be wrapped before the width is
+// known.
+func New(opts ntconsole.Options) (*Console, error) {
+	m, err := ntconsole.New(opts)
+	if m == nil {
+		return nil, err
+	}
+	c := &Console{
+		Model:         m,
+		Feed:          newFeed(opts.LogMax, m.Log.Wake),
+		Keys:          KeyMap{Browse: ntconsole.Binding{"alt+up", "ctrl+o"}, Detail: ntconsole.Binding{"ctrl+t"}},
+		CopyOnRelease: true,
+		reserved:      opts.Reserved,
+	}
+	for _, e := range m.Log.Entries() { // an error from loading the history
+		c.Feed.logged(e)
+	}
+	m.Log.Observe(c.Feed.logged)
+	m.Registry.OnClear = c.Clear
+	return c, err
+}
+
+// SetSize tells the Console the size it is drawn at: the cells and the frame
+// (nil for none) that are passed to the renderer. It is required, before the
+// first frame and whenever they change. A frame drawn at another width than
+// the last one given has uneven rows, but none too wide.
+func (c *Console) SetSize(w, h int, f *ntconsole.Frame) {
+	w, h = f.Inner(w, h)
+	c.w, c.h = max(0, w), max(0, h)
+}
+
+func (c *Console) sized() bool { return c.w > 0 && c.h > 0 }
+
+// Clear drops the blocks and the log's lines, as the command clear does.
+// Log.Clear clears only the log.
+func (c *Console) Clear() {
+	c.Log.Clear()
+	c.Feed.clear()
+}
+
+// Detail returns the level of detail, for a program that saves it.
+func (c *Console) Detail() Detail { return c.detail }
+
+// SetDetail chooses how much shows. Going to another level forgets which
+// blocks were opened or closed by hand. A level that does not exist, as one
+// from a damaged file may be, is Normal.
+func (c *Console) SetDetail(d Detail) {
+	if d >= numDetails {
+		d = Normal
+	}
+	if d == c.detail {
+		return
+	}
+	v := c.begin()
+	for _, b := range v.feed.blocks {
+		b.hand = 0
+		if b.run != nil {
+			b.run.open = false
+		}
+	}
+	c.detail = d
+	c.Feed.mu.Unlock()
+	c.Log.Wake()
+}
+
+// nextDetail is the level the key goes to: Normal, Verbose, Summary, Normal.
+func (d Detail) nextDetail() Detail { return (d + numDetails - 1) % numDetails }
+
+// IsOpen reports whether b's text shows. It is false for a block that has left
+// the feed.
+func (c *Console) IsOpen(b *Block) bool {
+	if b == nil || b.feed != c.Feed {
+		return false
+	}
+	v := c.begin()
+	defer c.Feed.mu.Unlock()
+	return !b.gone && v.open(b) && !v.hidden(b)
+}
+
+// begin locks the feed for one operation on what is shown. The caller unlocks
+// it, and until then must not use the log, whose lock comes first.
+func (c *Console) begin() view {
+	pending := c.Log.Pending()
+	c.Feed.mu.Lock()
+	if c.passing && c.Feed.echoes != c.echoes {
+		// A line was entered: this may be its command calling.
+		c.echoes = c.Feed.echoes
+	}
+	return c.view(pending)
+}
+
+// view is what is shown. The caller holds Feed.mu.
+func (c *Console) view(pending []ntconsole.Entry) view {
+	return view{feed: c.Feed, detail: c.detail, w: c.w, pending: pending, cache: &c.cache}
+}
+
+// Update applies one key and reports whether the Console used it, as
+// [ntconsole.Model.Update] does.
+func (c *Console) Update(k ntconsole.Key) (handled bool) {
+	if _, ok := c.reserved.Match(k); ok {
+		return false
+	}
+	if c.Keys.Detail.Matches(k) {
+		c.SetDetail(c.detail.nextDetail())
+		return true
+	}
+	return c.pass(k)
+}
+
+// pass gives k to the Model.
+func (c *Console) pass(k ntconsole.Key) (handled bool) {
+	c.Feed.mu.Lock()
+	c.echoes = c.Feed.echoes
+	c.Feed.mu.Unlock()
+	c.passing = true
+	handled = c.Model.Update(k)
+	c.begin()
+	c.Feed.mu.Unlock()
+	c.passing = false
+	return handled
+}
+
+// Screen returns what a renderer draws, as [ntconsole.Model.Screen] does. Its
+// Log is the rows of blocks in view, already wrapped to the width given to
+// SetSize. Before SetSize it has only the prompt.
+func (c *Console) Screen() ntconsole.Screen {
+	s := c.PromptScreen() // may call the program's completions, so not with the feed locked
+	if !c.sized() {
+		return s
+	}
+	room := c.room(s)
+	v := c.begin()
+	defer c.Feed.mu.Unlock()
+	var rows []row
+	if p, ok := v.last(); ok {
+		rows = v.above(p, v.count(p)-1, room)
+	}
+	s.Log = make([]ntconsole.Line, len(rows))
+	for i, r := range rows {
+		s.Log[i] = r.line()
+	}
+	c.cache.sweep()
+	c.frame = (c.frame + 1) % len(c.frames)
+	c.frames[c.frame] = &drawn{s, rows}
+	return s
+}
+
+// line is the row as a renderer takes it.
+func (r row) line() ntconsole.Line {
+	l := make(ntconsole.Line, 0, 4)
+	for cs := r.cells; len(cs) > 0; {
+		var text string
+		var role uint8
+		if text, role, cs = cells.Run(cs); text != "" {
+			l = append(l, ntconsole.Span{Text: text, Role: ntconsole.Role(role)})
+		}
+	}
+	return l
+}
+
+// room is how many rows are left for blocks when s, a Screen without them, is
+// drawn at the Console's size. What the list or menu takes is the layout's
+// business, so with one open it is asked, by drawing a full log of a line that
+// can be told from a list's.
+func (c *Console) room(s ntconsole.Screen) int {
+	if len(s.List) == 0 {
+		return c.h - 1
+	}
+	s.Log = make([]ntconsole.Line, c.h)
+	for i := range s.Log {
+		s.Log[i] = roomMark
+	}
+	n := 0
+	for _, l := range ntconsole.Layout(s, c.w, c.h) {
+		if len(l) != 1 || l[0].Role != roomMark[0].Role {
+			break
+		}
+		n++
+	}
+	return n
+}
+
+var roomMark = ntconsole.Line{{Text: "x", Role: ntconsole.RoleSelection}}

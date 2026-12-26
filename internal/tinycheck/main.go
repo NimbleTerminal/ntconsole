@@ -2,7 +2,7 @@
 
 // Command tinycheck exists only so `tinygo build -target wasm` has a main
 // package to compile: TinyGo cannot build a library package on its own. It
-// imports the core ntconsole package and touches it, so the core stays
+// imports the core ntconsole package and blocks and touches them, so they stay
 // TinyGo-clean. It is never run or shipped.
 package main
 
@@ -10,6 +10,7 @@ import (
 	"io"
 
 	"nimbleterminal.dev/ntconsole"
+	"nimbleterminal.dev/ntconsole/blocks"
 )
 
 func main() {
@@ -109,4 +110,16 @@ func main() {
 	cp, copied := m.TakeCopy()
 	println(selText, selOK, cp, copied, m.HasSelection())
 	m.ClearSelection()
+
+	// The same console, with blocks.
+	con, err := blocks.New(ntconsole.Options{Prompt: "> "})
+	con.SetSize(40, 8, f)
+	b := con.Feed.Add(blocks.Info{Title: "compile", State: blocks.Running, Open: true})
+	_, _ = io.WriteString(b, "one\ntwo")
+	b.Append(ntconsole.Line{{Text: "three", Role: ntconsole.RoleAccent}})
+	b.Update(func(i *blocks.Info) { i.State, i.Note = blocks.Done, "2 s" })
+	con.Update(ntconsole.Key{Code: 't', Mod: ntconsole.ModCtrl})
+	println(err == nil, len(con.Feed.Blocks()), con.IsOpen(b), con.Detail().String(), b.Info().State.String(), b.Text())
+	println(ntconsole.RenderTermFramed(con.Screen(), 40, 8, th, f))
+	con.Clear()
 }
