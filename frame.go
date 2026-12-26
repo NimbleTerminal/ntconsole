@@ -2,7 +2,11 @@
 
 package ntconsole
 
-import "strings"
+import (
+	"strings"
+
+	"nimbleterminal.dev/ntconsole/internal/cells"
+)
 
 // Frame is an optional rounded box drawn around the console: the cell
 // renderers take it through [LayoutFramed], [RenderTermFramed] and
@@ -72,7 +76,7 @@ func layoutFramed(s Screen, w, h int, f *Frame) []Line {
 		l := make(Line, 0, len(row)+3)
 		l = append(l, Span{Text: "│", Role: RoleMuted})
 		l = append(l, row...)
-		if pad := iw - cellsWidth(cellsOf(row)); pad > 0 {
+		if pad := iw - cells.Width(cellsOf(row)); pad > 0 {
 			l = append(l, Span{Text: strings.Repeat(" ", pad), Role: RoleNormal})
 		}
 		out = append(out, append(l, Span{Text: "│", Role: RoleMuted}))
@@ -83,13 +87,13 @@ func layoutFramed(s Screen, w, h int, f *Frame) []Line {
 // topEdge is the frame's top row for iw inner cells: ╭, the title between
 // "─ " and " ─" when it fits, then ─ out to ╮.
 func (f *Frame) topEdge(iw int) Line {
-	title := truncCells(cellsOf(Line{{Text: f.Title, Role: RoleAccent}}), iw-4)
+	title := cells.Truncate(cellsOf(Line{{Text: f.Title, Role: RoleAccent}}), iw-4)
 	if len(title) == 0 {
 		return Line{{Text: "╭" + strings.Repeat("─", iw) + "╮", Role: RoleMuted}}
 	}
 	l := Line{{Text: "╭─ ", Role: RoleMuted}}
 	l = append(l, lineOfCells(title)...)
-	fill := iw - 4 - cellsWidth(title)
+	fill := iw - 4 - cells.Width(title)
 	return append(l, Span{Text: " ─" + strings.Repeat("─", fill) + "╮", Role: RoleMuted})
 }
 

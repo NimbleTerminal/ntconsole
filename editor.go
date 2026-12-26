@@ -6,6 +6,8 @@ import (
 	"strings"
 	"unicode"
 	"unicode/utf8"
+
+	"nimbleterminal.dev/ntconsole/internal/cells"
 )
 
 // killRingSize is the most entries the kill ring keeps.
@@ -73,7 +75,7 @@ func NewEditor() *Editor {
 func (e *Editor) Update(k Key) Event {
 	if k.Paste {
 		e.last = actOther
-		e.insert(splitGraphemes(oneLine(k.Text)))
+		e.insert(splitGraphemes(cells.OneLine(k.Text)))
 		return Event{}
 	}
 	km := &e.KeyMap
@@ -137,7 +139,7 @@ func (e *Editor) Update(k Key) Event {
 			return Event{Kind: EventDeclined}
 		}
 		e.last = actOther
-		e.insert(splitGraphemes(oneLine(s)))
+		e.insert(splitGraphemes(cells.OneLine(s)))
 	}
 	return Event{}
 }
@@ -163,7 +165,7 @@ func (e *Editor) Value() string { return strings.Join(e.text, "") }
 // CharLimit, and puts the cursor at the end.
 func (e *Editor) SetValue(s string) {
 	e.last = actOther
-	e.text = splitGraphemes(oneLine(s))
+	e.text = splitGraphemes(cells.OneLine(s))
 	if e.CharLimit > 0 && len(e.text) > e.CharLimit {
 		e.text = e.text[:e.CharLimit]
 	}
@@ -324,21 +326,12 @@ func (e *Editor) yankPop() {
 	e.yankLen = len(e.text) - before
 }
 
-// oneLine replaces each run of line breaks in s with one space, and drops
-// those at its ends.
-func oneLine(s string) string {
-	if !strings.ContainsAny(s, "\r\n") {
-		return s
-	}
-	return strings.Join(strings.FieldsFunc(s, func(r rune) bool { return r == '\r' || r == '\n' }), " ")
-}
-
 // splitGraphemes splits s into grapheme clusters, a byte that is not UTF-8
 // being one.
 func splitGraphemes(s string) []string {
 	var gs []string
 	for s != "" {
-		g, _ := firstGrapheme(s)
+		g, _ := cells.FirstGrapheme(s)
 		gs = append(gs, g)
 		s = s[len(g):]
 	}

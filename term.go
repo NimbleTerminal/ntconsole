@@ -4,9 +4,8 @@ package ntconsole
 
 import (
 	"strconv"
-	"strings"
-	"unicode"
-	"unicode/utf8"
+
+	"nimbleterminal.dev/ntconsole/internal/cells"
 )
 
 // Color is an optional ANSI 256-color palette index. The zero Color is unset
@@ -102,180 +101,36 @@ func RenderLine(l Line, t TermTheme) string {
 const moreBelow = "-- more below --"
 
 // cell is one grapheme of a rendered row.
-type cell struct {
-	g   string
-	w   int // display width in cells
-	off int // byte offset of g in the line's text
-	n   int // bytes of the text g stands for
-	// rep marks a cell of a line's mark drawn again at the start of a row
-	// the line wrapped onto: not part of the row's text for selection.
-	rep  bool
-	role Role
-}
+type cell = cells.Cell
 
-// cellsOf splits l into graphemes with their display widths. Tabs become a
-// space, other control characters are dropped and bytes that are not UTF-8
-// become U+FFFD, so no row depends on what a terminal makes of them.
+// cellsOf splits l into graphemes with their display widths: see
+// [cells.Append].
 func cellsOf(l Line) []cell {
-	var cells []cell
+	var cs []cell
 	off := 0
 	for _, sp := range l {
-		s, o := sp.Text, off
-		for s != "" {
-			g, w := firstGrapheme(s)
-			n := len(g)
-			s = s[n:]
-			at := o
-			o += n
-			switch r, _ := utf8.DecodeRuneInString(g); {
-			case r == '\t':
-				g, w = " ", 1
-			case unicode.IsControl(r): // \r\n too, which is one grapheme
-				continue
-			case r == utf8.RuneError:
-				g, w = "\uFFFD", 1
-			}
-			cells = append(cells, cell{g: g, w: w, role: sp.Role, off: at, n: n})
-		}
+		cs = cells.Append(cs, sp.Text, off, uint8(sp.Role))
 		off += len(sp.Text)
 	}
-	return cells
-}
-
-func cellsWidth(cs []cell) int {
-	n := 0
-	for _, c := range cs {
-		n += c.w
-	}
-	return n
-}
-
-// spacer returns n space cells.
-func spacer(n int) []cell {
-	cs := make([]cell, n)
-	for i := range cs {
-		cs[i] = cell{g: " ", w: 1}
-	}
 	return cs
 }
 
-// truncCells returns the longest prefix of cs that fits in w cells.
-func truncCells(cs []cell, w int) []cell {
-	n := 0
-	for i, c := range cs {
-		if n+c.w > w {
-			return cs[:i]
-		}
-		n += c.w
-	}
-	return cs
-}
-
-// lineOfCells joins cells back into a Line, merging runs of one role. A
-// grapheme with no width is left out: it has nothing of its own to show, and
-// would join the one drawn before it.
+// lineOfCells joins cells back into a Line, merging runs of one role.
 func lineOfCells(cs []cell) Line {
 	var l Line
-	var b strings.Builder
-	flush := func(role Role) {
-		if b.Len() > 0 {
-			l = append(l, Span{Text: b.String(), Role: role})
-			b.Reset()
+	for len(cs) > 0 {
+		var text string
+		var role uint8
+		if text, role, cs = cells.Run(cs); text != "" {
+			l = append(l, Span{Text: text, Role: Role(role)})
 		}
-	}
-	for i, c := range cs {
-		if i > 0 && c.role != cs[i-1].role {
-			flush(cs[i-1].role)
-		}
-		if c.w > 0 {
-			b.WriteString(c.g)
-		}
-	}
-	if len(cs) > 0 {
-		flush(cs[len(cs)-1].role)
 	}
 	return l
 }
 
-// wrapCells breaks cs into rows of at most w cells. It breaks after a space
-// when the row has one past its first word, and otherwise inside the word.
-// A grapheme wider than w is dropped.
-func wrapCells(cs []cell, w int) [][]cell {
-	var rows [][]cell
-	var row []cell
-	rowW := 0
-	lastSpace := -1 // index in row of its last space that follows a word
-	seenWord := false
-	trim := func(r []cell) []cell {
-		for len(r) > 0 && r[len(r)-1].g == " " {
-			r = r[:len(r)-1]
-		}
-		return r
-	}
-	for _, c := range cs {
-		if c.w > w {
-			continue
-		}
-		wrapped := false
-		if rowW+c.w > w {
-			wrapped = true
-			if c.g != " " && lastSpace >= 0 {
-				rest := append([]cell(nil), row[lastSpace+1:]...)
-				rows = append(rows, trim(row[:lastSpace]))
-				row, rowW = rest, cellsWidth(rest)
-				if rowW+c.w > w {
-					// The dropped head was narrower than c (a zero-width
-					// word), so c still does not fit after the carried tail.
-					rows = append(rows, row)
-					row, rowW = nil, 0
-				}
-			} else {
-				rows = append(rows, trim(row))
-				row, rowW = nil, 0
-			}
-			lastSpace, seenWord = -1, rowW > 0
-		}
-		if wrapped && c.g == " " {
-			continue
-		}
-		if c.g == " " {
-			if seenWord {
-				lastSpace = len(row)
-			}
-		} else {
-			seenWord = true
-		}
-		row = append(row, c)
-		rowW += c.w
-	}
-	return append(rows, row)
-}
-
-// wrapMarked is wrapCells for a line whose first mark bytes are its mark:
-// the rest is wrapped to the width the mark leaves, and every row starts with
-// the mark, the rows after the first with copies of its cells (rep). A mark
-// that leaves no room is wrapped as plain text.
-func wrapMarked(cs []cell, mark, w int) [][]cell {
-	n := 0
-	for n < len(cs) && cs[n].off < mark {
-		n++
-	}
-	mw := cellsWidth(cs[:n])
-	if n == 0 || mw >= w {
-		return wrapCells(cs, w)
-	}
-	head := cs[:n]
-	rows := wrapCells(cs[n:], w-mw)
-	for i, r := range rows {
-		row := make([]cell, 0, n+len(r))
-		for _, c := range head {
-			c.rep = i > 0
-			row = append(row, c)
-		}
-		rows[i] = append(row, r...)
-	}
-	return rows
-}
+// wrapMarked breaks a line into rows, each with its mark: see
+// [cells.WrapMarked].
+func wrapMarked(cs []cell, mark, w int) [][]cell { return cells.WrapMarked(cs, mark, w) }
 
 // promptCells returns the prompt's cells for a row of w cells: the cursor's
 // cell drawn with RoleCursor (a blank one after the end of the text, or in
@@ -285,32 +140,32 @@ func promptCells(s Screen, w int) []cell {
 	cs := cellsOf(s.Prompt)
 	ci := len(cs)
 	for i, c := range cs {
-		if c.off+c.n > s.Cursor {
+		if c.Off+c.N > s.Cursor {
 			ci = i
 			break
 		}
 	}
-	if ci == len(cs) || cs[ci].w > w || cs[ci].w == 0 {
-		blank := cell{g: " ", w: 1, role: RoleCursor}
+	if ci == len(cs) || cs[ci].W > w || cs[ci].W == 0 {
+		blank := cell{G: " ", W: 1, Role: uint8(RoleCursor)}
 		if ci == len(cs) {
 			cs = append(cs, blank)
 		} else {
 			cs[ci] = blank
 		}
 	} else {
-		cs[ci].role = RoleCursor
+		cs[ci].Role = uint8(RoleCursor)
 	}
-	if cellsWidth(cs) <= w {
+	if cells.Width(cs) <= w {
 		return cs
 	}
 	a, b := ci, ci+1
-	sum := cs[ci].w
-	for a > 0 && sum+cs[a-1].w <= w {
+	sum := cs[ci].W
+	for a > 0 && sum+cs[a-1].W <= w {
 		a--
-		sum += cs[a].w
+		sum += cs[a].W
 	}
-	for b < len(cs) && sum+cs[b].w <= w {
-		sum += cs[b].w
+	for b < len(cs) && sum+cs[b].W <= w {
+		sum += cs[b].W
 		b++
 	}
 	return cs[a:b]
@@ -324,17 +179,17 @@ func listCells(l Line, w int) []cell {
 	if n := len(l); n >= 3 && l[n-1].Role == RoleMuted {
 		label, note = l[:n-2], l[n-1:]
 	}
-	lc := truncCells(cellsOf(label), w)
+	lc := cells.Truncate(cellsOf(label), w)
 	if len(note) == 0 {
 		return lc
 	}
-	lw := cellsWidth(lc)
-	nc := truncCells(cellsOf(note), w-lw-2)
+	lw := cells.Width(lc)
+	nc := cells.Truncate(cellsOf(note), w-lw-2)
 	if len(nc) == 0 {
 		return lc
 	}
 	row := append([]cell(nil), lc...)
-	row = append(row, spacer(w-lw-cellsWidth(nc))...)
+	row = append(row, cells.Spaces(w-lw-cells.Width(nc))...)
 	return append(row, nc...)
 }
 
@@ -356,9 +211,9 @@ func listRegion(s Screen, w, spare int) (title []cell, rows []Line) {
 		if len(s.ListTitle) > 0 {
 			role = s.ListTitle[0].Role
 		}
-		title = truncCells(cellsOf(s.ListTitle), w)
-		for pad := cellsWidth(title); pad < w; pad++ {
-			title = append(title, cell{g: " ", w: 1, role: role})
+		title = cells.Truncate(cellsOf(s.ListTitle), w)
+		for pad := cells.Width(title); pad < w; pad++ {
+			title = append(title, cell{G: " ", W: 1, Role: uint8(role)})
 		}
 		most--
 	}
@@ -426,7 +281,7 @@ func layoutRows(s Screen, w, h int) (out []Line, rows []logRow) {
 
 	logRows := h - 1 - nList
 	if !s.Following && logRows > 0 {
-		marker := truncCells(cellsOf(Line{{Text: moreBelow, Role: RoleMuted}}), w)
+		marker := cells.Truncate(cellsOf(Line{{Text: moreBelow, Role: RoleMuted}}), w)
 		out[logRows-1] = lineOfCells(marker)
 		logRows--
 	}

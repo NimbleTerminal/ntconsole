@@ -2,7 +2,11 @@
 
 package ntconsole
 
-import "strings"
+import (
+	"strings"
+
+	"nimbleterminal.dev/ntconsole/internal/cells"
+)
 
 // Store persists history entries. Implementations hold one entry per line,
 // oldest first. Entries never contain line breaks (see [History.Add]).
@@ -54,7 +58,7 @@ func (h *History) trim() {
 // returned, but the in-memory history is still updated.
 func (h *History) Add(entry string) error {
 	h.ResetNav()
-	entry = strings.TrimSpace(oneLine(entry))
+	entry = strings.TrimSpace(cells.OneLine(entry))
 	if entry == "" {
 		return nil
 	}

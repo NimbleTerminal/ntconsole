@@ -5,6 +5,8 @@ package ntconsole
 import (
 	"io"
 	"strings"
+
+	"nimbleterminal.dev/ntconsole/internal/cells"
 )
 
 // listRows is the most rows the completion list shows.
@@ -386,7 +388,7 @@ func (m *Model) listKey(k Key) bool {
 func (m *Model) searchKey(k Key) bool {
 	switch {
 	case k.Paste:
-		m.searchQuery += oneLine(k.Text)
+		m.searchQuery += cells.OneLine(k.Text)
 		m.searchFrom(len(m.History.Entries()))
 		return true
 	case k.Mod == ModCtrl && k.Code == 'r':
@@ -406,7 +408,7 @@ func (m *Model) searchKey(k Key) bool {
 		return true
 	}
 	if s := printable(k); s != "" {
-		m.searchQuery += oneLine(s)
+		m.searchQuery += cells.OneLine(s)
 		m.searchFrom(len(m.History.Entries()))
 		return true
 	}

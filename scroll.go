@@ -2,6 +2,8 @@
 
 package ntconsole
 
+import "nimbleterminal.dev/ntconsole/internal/cells"
+
 // Scrolling by rows. The [Log] knows lines, not the rows they wrap onto, so
 // on its own it scrolls by entries, which cannot show the first rows of an
 // entry taller than the view. Told the size the console is drawn at, the
@@ -123,12 +125,12 @@ func (m *Model) rewrapScroll(from, to int) {
 		return
 	}
 	off := 0
-	if cs := textCells(was.wrap(p.line)[p.row]); len(cs) > 0 {
-		off = cs[0].off
+	if cs := cells.SkipRep(was.wrap(p.line)[p.row]); len(cs) > 0 {
+		off = cs[0].Off
 	}
 	row := 0
 	for i, cs := range (&rowWalk{lines: lines, w: to}).wrap(p.line) {
-		if cs = textCells(cs); len(cs) > 0 && cs[0].off <= off {
+		if cs = cells.SkipRep(cs); len(cs) > 0 && cs[0].Off <= off {
 			row = i
 		}
 	}

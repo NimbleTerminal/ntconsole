@@ -9,9 +9,8 @@ import (
 	"strconv"
 	"strings"
 	"sync"
-	"unicode"
 
-	"github.com/charmbracelet/x/ansi"
+	"nimbleterminal.dev/ntconsole/internal/cells"
 )
 
 // Kind is the origin of a log entry. It picks the entry's [Role].
@@ -117,26 +116,6 @@ func (l *Log) signal() {
 	}
 }
 
-// sanitize removes every control sequence (SGR included), \r and the other
-// control characters (C0, DEL and C1) from one line, except that a tab
-// becomes one space. Colour comes only from roles. A byte that is not UTF-8
-// becomes U+FFFD, or taking a control character out could join two of them
-// into another.
-func sanitize(s string) string {
-	if strings.IndexFunc(s, func(r rune) bool { return r < ' ' || r > '~' }) < 0 {
-		return strings.Clone(s) // not a part of a text that the log would then hold
-	}
-	return strings.Map(func(r rune) rune {
-		switch {
-		case r == '\t':
-			return ' '
-		case unicode.IsControl(r):
-			return -1
-		}
-		return r
-	}, ansi.Strip(s))
-}
-
 // Add appends text as one entry per line. Newlines split entries, a single
 // trailing newline does not add an empty one, a tab becomes a space, and
 // control sequences, \r and other control characters are stripped. The log's
@@ -149,16 +128,16 @@ func (l *Log) Add(kind Kind, text string) { l.AddMarked(kind, "", text) }
 // is sanitized as the text is.
 func (l *Log) AddMarked(kind Kind, mark, text string) {
 	text = strings.TrimSuffix(text, "\n")
-	mark = sanitize(mark)
+	mark = cells.Sanitize(mark)
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	for {
 		i := strings.IndexByte(text, '\n')
 		if i < 0 {
-			l.pushMarked(kind, mark, sanitize(text), -1)
+			l.pushMarked(kind, mark, cells.Sanitize(text), -1)
 			break
 		}
-		l.pushMarked(kind, mark, sanitize(text[:i]), -1)
+		l.pushMarked(kind, mark, cells.Sanitize(text[:i]), -1)
 		text = text[i+1:]
 	}
 	l.signal()
@@ -416,7 +395,7 @@ func (l *Log) orderLocked() []logLine {
 		out = append(out, logLine{id: e.id, text: e.Text, mark: e.mark, kind: e.Kind})
 	}
 	for _, w := range l.partial {
-		if t := sanitize(string(w.partial)); t != "" {
+		if t := cells.Sanitize(string(w.partial)); t != "" {
 			out = append(out, logLine{id: w.id, text: t, kind: w.kind})
 		}
 	}
@@ -458,7 +437,7 @@ func (w *logWriter) Write(p []byte) (int, error) {
 		if i < 0 {
 			break
 		}
-		l.push(w.kind, sanitize(string(w.partial[:i])), w.id)
+		l.push(w.kind, cells.Sanitize(string(w.partial[:i])), w.id)
 		w.id = -1
 		w.partial = w.partial[i+1:]
 		had = false // what was pending is committed; a new line may begin
@@ -500,7 +479,7 @@ func (w *logWriter) flush() {
 	if len(w.partial) == 0 {
 		return
 	}
-	l.push(w.kind, sanitize(string(w.partial)), w.id)
+	l.push(w.kind, cells.Sanitize(string(w.partial)), w.id)
 	w.partial, w.id = nil, -1
 	l.track(w, false)
 	l.signal()

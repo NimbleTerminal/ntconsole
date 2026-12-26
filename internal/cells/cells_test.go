@@ -1,0 +1,99 @@
+// Copyright (c) 2026 Neomantra Corp.
+
+package cells
+
+import (
+	"slices"
+	"testing"
+)
+
+// text joins what is drawn of cs.
+func text(cs []Cell) string {
+	var out string
+	for len(cs) > 0 {
+		var t string
+		t, _, cs = Run(cs)
+		out += t
+	}
+	return out
+}
+
+func TestWrapMarked(t *testing.T) {
+	const mark = "⇢ "
+	rows := WrapMarked(Append(nil, mark+"one two three", 0, 0), len(mark), 8)
+	var got []string
+	for i, row := range rows {
+		got = append(got, text(row))
+		if w := Width(row); w > 8 {
+			t.Errorf("row %d is %d cells wide", i, w)
+		}
+		if row[0].Rep != (i > 0) || row[1].Rep != (i > 0) || row[2].Rep {
+			t.Errorf("row %d: only the mark, and only from the second row on, is drawn again: %+v", i, row)
+		}
+		if s := SkipRep(row); i > 0 && s[0].G != row[2].G {
+			t.Errorf("row %d without its mark starts with %q", i, s[0].G)
+		}
+	}
+	if want := []string{"⇢ one", "⇢ two", "⇢ three"}; !slices.Equal(got, want) {
+		t.Errorf("rows %q, want %q", got, want)
+	}
+}
+
+func TestWordBounds(t *testing.T) {
+	for _, tc := range []struct {
+		text string
+		at   int
+		a, b int
+	}{
+		{"open maps/hall-2.txt now", 7, 5, 20},
+		{"open maps/hall-2.txt now", 4, 4, 5},
+		{"a(b", 1, 1, 2},
+		{"ab", 2, 2, 2}, // past the end: nothing
+		{"", 0, 0, 0},
+	} {
+		if a, b := Word(tc.text, tc.at); a != tc.a || b != tc.b {
+			t.Errorf("Word(%q, %d) = %d, %d, want %d, %d", tc.text, tc.at, a, b, tc.a, tc.b)
+		}
+	}
+}
+
+func TestSanitize(t *testing.T) {
+	for in, want := range map[string]string{
+		"\x1b[31mred\x1b[m\tx\r": "red x",
+		"a\xffb":                 "ab",
+		"a\xe2\x82b":             "a\uFFFD\uFFFDb",
+		"plain":                  "plain",
+	} {
+		if got := Sanitize(in); got != want {
+			t.Errorf("Sanitize(%q) = %q, want %q", in, got, want)
+		}
+	}
+}
+
+func TestOneLine(t *testing.T) {
+	if got, want := OneLine("\na\r\n\nb\n"), "a b"; got != want {
+		t.Errorf("OneLine = %q, want %q", got, want)
+	}
+}
+
+// A grapheme with no width has nothing of its own to show, and would join
+// the one drawn before it.
+func TestRunSkipsZeroWidth(t *testing.T) {
+	if got := text(Append(nil, "\u0301a", 0, 0)); got != "a" {
+		t.Errorf("drawn %q, want %q", got, "a")
+	}
+}
+
+func TestRunIsOfOneRole(t *testing.T) {
+	cs := Append(Append(nil, "ab", 0, 1), "cd", 2, 3)
+	var got []string
+	for len(cs) > 0 {
+		var t string
+		var role uint8
+		t, role, cs = Run(cs)
+		got = append(got, t+string(rune('0'+role)))
+	}
+	if want := []string{"ab1", "cd3"}; !slices.Equal(got, want) {
+		t.Errorf("runs %q, want %q", got, want)
+	}
+}

@@ -5,8 +5,8 @@ package ntconsole
 import (
 	"strings"
 	"time"
-	"unicode"
-	"unicode/utf8"
+
+	"nimbleterminal.dev/ntconsole/internal/cells"
 )
 
 // MouseAction is what a [Mouse] event did.
@@ -162,13 +162,13 @@ func hitAt(s Screen, w, h int, f *Frame, x, y int) (selSpan, hitWhere) {
 	}
 	at := 0
 	for _, c := range r.cells {
-		if cx < at+c.w {
-			if c.rep { // a repeated mark: the row's text starts after it
+		if cx < at+c.W {
+			if c.Rep { // a repeated mark: the row's text starts after it
 				return rowStart(s, rows, cy), hitLog
 			}
-			return selSpan{line: s.lineID(r.line), a: c.off, b: c.off + c.n}, hitLog
+			return selSpan{line: s.lineID(r.line), a: c.Off, b: c.Off + c.N}, hitLog
 		}
-		at += c.w
+		at += c.W
 	}
 	return rowEnd(s, rows, cy), hitLog
 }
@@ -182,21 +182,13 @@ func (s Screen) lineID(i int) int {
 	return -1
 }
 
-// textCells is a row's cells without a repeated mark's.
-func textCells(cs []cell) []cell {
-	for len(cs) > 0 && cs[0].rep {
-		cs = cs[1:]
-	}
-	return cs
-}
-
 // rowStart is the empty span at the start of log row i's text.
 func rowStart(s Screen, rows []logRow, i int) selSpan {
 	r := rows[i]
-	r.cells = textCells(r.cells)
+	r.cells = cells.SkipRep(r.cells)
 	off := 0
 	if len(r.cells) > 0 {
-		off = r.cells[0].off
+		off = r.cells[0].Off
 	} else if i > 0 && rows[i-1].line == r.line {
 		off = len(s.Log[r.line].Text()) // an empty row after a wrap
 	}
@@ -206,11 +198,11 @@ func rowStart(s Screen, rows []logRow, i int) selSpan {
 // rowEnd is the empty span at the end of log row i's text.
 func rowEnd(s Screen, rows []logRow, i int) selSpan {
 	r := rows[i]
-	r.cells = textCells(r.cells)
+	r.cells = cells.SkipRep(r.cells)
 	off := 0
 	if n := len(r.cells); n > 0 {
 		c := r.cells[n-1]
-		off = c.off + c.n
+		off = c.Off + c.N
 	} else if i > 0 && rows[i-1].line == r.line {
 		off = len(s.Log[r.line].Text())
 	}
@@ -314,56 +306,15 @@ func (m *Model) Mouse(ev Mouse, s Screen, w, h int, f *Frame) bool {
 	return false
 }
 
-// wordAt widens sp, a grapheme of its line, to the word it is in: a run of
-// letters, digits, marks and _ - . : / @ ~ + # %, or a run of spaces. Any
-// other grapheme is a word of its own.
+// wordAt widens sp, a grapheme of its line, to the word it is in: see
+// [cells.Word].
 func (m *Model) wordAt(sp selSpan) selSpan {
 	text, ok := m.Log.textAt(sp.line)
 	if !ok || sp.a >= len(text) {
 		return sp
 	}
-	type g struct {
-		a, b  int
-		class int
-	}
-	var gs []g
-	at := -1
-	for off, rest := 0, text; rest != ""; {
-		cl, _ := firstGrapheme(rest)
-		if off <= sp.a && sp.a < off+len(cl) {
-			at = len(gs)
-		}
-		gs = append(gs, g{off, off + len(cl), wordClass(cl)})
-		off += len(cl)
-		rest = rest[len(cl):]
-	}
-	if at < 0 {
-		return sp
-	}
-	cls := gs[at].class
-	if cls == 0 {
-		return selSpan{line: sp.line, a: gs[at].a, b: gs[at].b}
-	}
-	i, j := at, at
-	for i > 0 && gs[i-1].class == cls {
-		i--
-	}
-	for j < len(gs)-1 && gs[j+1].class == cls {
-		j++
-	}
-	return selSpan{line: sp.line, a: gs[i].a, b: gs[j].b}
-}
-
-// wordClass is 1 for a word grapheme, 2 for a space and 0 for any other.
-func wordClass(g string) int {
-	r, _ := utf8.DecodeRuneInString(g)
-	switch {
-	case r == ' ':
-		return 2
-	case unicode.IsLetter(r), unicode.IsDigit(r), unicode.IsMark(r), strings.ContainsRune("_-.:/@~+#%", r):
-		return 1
-	}
-	return 0
+	sp.a, sp.b = cells.Word(text, sp.a)
+	return sp
 }
 
 // HasSelection reports whether text is selected. A selection whose lines
