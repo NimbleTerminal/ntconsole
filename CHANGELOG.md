@@ -4,6 +4,10 @@
 
 Added:
 
+- Package `blocks`: a console whose output is made of blocks, each with a
+  title, a state and some text, which open and close with a click or a key.
+  `blocks.New` takes the place of `ntconsole.New`. The guide has a page on it,
+  and `examples/jobs` shows it.
 - `Model.PromptScreen` is `Screen` without the log, for a program that draws
   something else in its place. `Log.Pending` returns the lines still being
   written, `Log.Wake` signals `Changed`, and `Entry.Mark` and `Kind.Role` tell

@@ -14,3 +14,13 @@ weight: 100
 - **A copy may not arrive.** Some terminals refuse to let a program write the clipboard, and none say so.
 - **The image renderer draws one character to a cell.** An emoji or a wide or combined character shows its first part only, though the columns still line up. The terminal renderer handles them whole.
 - **TinyGo and `js/wasm` have no file store and no `remote`.** The rest of the core builds for both.
+
+## Blocks
+
+For a console with [output that opens and closes]({{< relref "blocks" >}}):
+
+- **The keys select whole lines.** Part of a line takes the mouse.
+- **`remote` sends the log's lines, not blocks.** Write to the log what a script should see.
+- **A line still being written to the log shows below everything,** blocks added since included, and cannot be selected until it ends. End a command's lines before it adds a block. A block's own unfinished line shows in its place.
+- **Blocks are not kept between runs,** and neither is which of them are open.
+- **A block cannot hold another.**

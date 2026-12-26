@@ -35,6 +35,7 @@ The examples are a Go module of their own, so the library does not inherit their
 
 ```sh
 task run-hello      # the program in Getting started
+task run-jobs       # output that opens and closes
 task run-snake      # the game
 task web:serve      # build the game for the browser and serve it at http://127.0.0.1:8018
 task web:check      # check the built page, and play the game in Node

@@ -1,0 +1,137 @@
+---
+title: "Output that opens and closes"
+weight: 45
+---
+
+# Output that opens and closes
+
+In a log, the long output of one thing buries the rest. Package `blocks` is the same console with output made of blocks. Each has a title, a state and some text, and opens and closes with a click or a key:
+
+```
+> /build
+▸ ✓ fetch sprites                                  0.6 s
+▾ ✗ compile maps                            1 map failed
+  hall-1.txt: ok
+  hall-2.txt:14: no way out of the room
+▸ … pack sounds                                      25%
+>
+```
+
+`task run-jobs` runs [an example](https://github.com/NimbleTerminal/ntconsole/tree/main/examples/jobs) to try it in.
+
+## Changing over
+
+Make the console with `blocks.New`, and hold a `*blocks.Console` where you held a `*ntconsole.Model`:
+
+```go
+con, _ := blocks.New(ntconsole.Options{Prompt: "> ", Slash: true})
+```
+
+It has the `Model` inside it, so commands, the menu, history, `remote` and both renderers work as before. What is written to the log shows as plain text, in order with the blocks. Two things to know:
+
+- **Call `con.SetSize` before the first frame,** and when the size changes. Until then only the prompt shows, because blocks cannot be wrapped before the width is known.
+- **Give keys and mouse events to the console,** not to `con.Model`, which knows nothing of blocks.
+
+## Adding a block
+
+This command shows its work under a title:
+
+```go
+Run: func(ctx *ntconsole.Ctx, inv ntconsole.Invocation) error {
+	b := con.Feed.Add(blocks.Info{Title: "compile maps", State: blocks.Running})
+	ctx.Go(func(io.Writer) {
+		err := compile(b) // writes its progress to b
+		b.Update(func(i *blocks.Info) {
+			i.State, i.Note = blocks.Done, "2.1 s"
+			if err != nil {
+				i.State, i.Note, i.Open = blocks.Failed, err.Error(), true
+			}
+		})
+	})
+	return nil
+},
+```
+
+`con.Feed` and its blocks can be used from any goroutine, and a change wakes your program as a new line in the log does.
+
+| `Info` | Is |
+| --- | --- |
+| `Title` | the block's row. Without one, a block is plain text that never closes |
+| `Note` | drawn at the right end of the row: a time, a percentage, an error |
+| `State` | the mark before the title: `Running` …, `Done` ✓, `Failed` ✗, `Skipped` –, or `None` |
+| `Open` | whether the block starts open |
+| `Role` | the color of the text given to `Write` |
+
+A block is an `io.Writer`. As in the log, colors and control sequences are removed from the text. For text with colors, such as code or a diff, `Append` adds lines with roles:
+
+```go
+b.Append(
+	ntconsole.Line{{Text: "- the old door", Role: ntconsole.RoleError}},
+	ntconsole.Line{{Text: "+ the new door", Role: ntconsole.RoleAccent}},
+)
+```
+
+`Replace` puts new lines in place of all the text.
+
+## How much shows
+
+Ctrl+T changes how much shows, and so does `con.SetDetail`:
+
+| | Shows |
+| --- | --- |
+| `blocks.Normal` | each title, and the text of blocks with `Open` set |
+| `blocks.Verbose` | all text |
+| `blocks.Summary` | one row for neighbors with titles |
+
+In `Summary`, the build above is:
+
+```
+> /build
+▸ … fetch sprites, compile maps, pack sounds    1 failed
+>
+```
+
+Opening or closing a block by hand counts for more than the level, until another level is chosen. `con.SetOpen` does the same from code, and scrolls to the block it opens.
+
+## Browsing with the keys
+
+Alt+up, or ctrl+o, leaves the prompt and marks the newest block. From there the arrows move, enter opens, and ctrl+c copies. [Keys and mouse]({{< relref "keys#blocks" >}}) has the whole list, and the prompt's row shows the keys that work. Typing goes back to the prompt.
+
+`con.Busy()` is true while browsing and while a block is marked. Check it before you use esc for something of your own, as in [Putting it in a game]({{< relref "hosting#esc" >}}).
+
+## Doing something with a block
+
+After going back to the prompt by typing, the block stays marked until the line has run. So a command can ask which one it is. This is from `/retry` in the example:
+
+```go
+b, ok := a.con.Marked()
+if !ok {
+	return errors.New("mark a step first: alt+up, up and down, then type /retry")
+}
+```
+
+`Marked` also works for a key of your own in `Options.Reserved`.
+
+## Keeping the player's choices
+
+The level of detail, and whether the end of a drag copies, last as long as the console. To keep them between runs, save them when the program closes:
+
+```go
+saved, err := json.Marshal(prefs{con.Detail(), con.CopyOnRelease})
+```
+
+and set them when it starts:
+
+```go
+p := prefs{CopyOnRelease: true} // for the first run
+if json.Unmarshal(saved, &p) == nil {
+	con.SetDetail(p.Detail)
+	con.CopyOnRelease = p.CopyOnRelease
+}
+```
+
+## What it holds
+
+`Options.LogMax` limits the lines in the blocks too, and titles count. Past it, whole blocks go, oldest first. A block over the limit by itself loses its oldest lines, and says how many. Writing to a block that is gone does nothing.
+
+[Limits]({{< relref "limits#blocks" >}}) lists what blocks do not do.

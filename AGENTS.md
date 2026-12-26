@@ -14,20 +14,22 @@
 | `log.go`, `scroll.go` | the scrollback, and scrolling it by the rows drawn |
 | `selection.go` | mouse selection and copy requests |
 | `term.go`, `frame.go`, `text.go` | `Layout`, `RenderTerm`, `Frame`, and `Role`, `Span`, `Line` |
+| `internal/cells/` | text as terminal cells: splitting, wrapping, words, cleaning; shared by the core and `blocks` |
+| `blocks/` | `Console`: a `Model` whose output is blocks that open and close. `feed.go` holds them, `layout.go` makes their rows, `scroll.go`, `mouse.go` and `browse.go` act on them |
 | `teaconsole/` | the Bubble Tea adapter |
 | `tinyconsole/` | the image renderer and its font (`fonts/`, `internal/bdfgen`) |
 | `remote/` | driving a console from another process (native only) |
 | `internal/tinycheck/` | main packages that exist only for TinyGo to compile |
-| `examples/` | a separate module: `hello`, `snake`, and `guide` (the guide's code, as tests) |
+| `examples/` | a separate module: `hello`, `jobs`, `snake`, and `guide` (the guide's code, as tests) |
 | `docs/hugo/`, `web/`, `scripts/` | the guide, the browser demo's page, and the demo's checks |
 
 ## Rules
 
-- The core package `ntconsole` imports only the standard library and `github.com/charmbracelet/x/ansi`. No bubbles, lipgloss or clipboard packages.
+- The core package `ntconsole` imports only the standard library and `github.com/charmbracelet/x/ansi`. No bubbles, lipgloss or clipboard packages. `internal/cells` keeps to the same rule, and `blocks` to it and the core.
 - Only `ntconsole/teaconsole` imports bubbletea; only `ntconsole/tinyconsole` imports tinybubbles. Imports never reach outside this module. `examples/` is a module of its own so that it may.
 - The core is TinyGo-ready: `tinygo build -target wasm -o /dev/null ./internal/tinycheck` passes (TinyGo needs a main package; tinycheck imports the core). No `text/template`, no `reflect`-based encoding, only light `fmt` use.
-- Wrapping and the prompt's horizontal scroll belong to `Layout`, which the renderers share. The `Model`'s text and its `Screen` are never wrapped. The `Model` calls the layout code only to place the mouse and to scroll by rows.
-- One goroutine owns the `Model`. Only `Log` and its writers are safe from others.
+- Wrapping and the prompt's horizontal scroll belong to `Layout`, which the renderers share. The `Model`'s text and its `Screen` are never wrapped. The `Model` calls the layout code only to place the mouse and to scroll by rows. A `blocks.Console` is the exception: the `Log` of its `Screen` is rows already wrapped to the size given to `SetSize`, which `Layout` draws one to one.
+- One goroutine owns the `Model`. Only `Log` and its writers are safe from others, and in `blocks` the `Feed` and its blocks. The log calls the feed with its own lock held, so never call a method of `Log` other than `Wake` while holding `Feed.mu`.
 - Every Go file starts with `// Copyright (c) 2026 Neomantra Corp.`. `CGO_ENABLED=0`; `GOOS=js GOARCH=wasm go build ./...` passes.
 - Build tags for history stores: file store `!js && !tinygo`; localStorage store `js`; memory store untagged.
 - Do not copy in code from outside Neomantra Corp.'s own projects.
@@ -49,8 +51,8 @@ After changing `examples/snake`, `web/` or `scripts/`, also run `task web:build 
 
 - A target checks a promise of the documentation, such as "no row is wider than the screen", not only that nothing panics.
 - When one fails, write a unit test that shows the bug plainly, fix it, and commit the input from `testdata/fuzz` or add it to the seeds.
-- A new kind of input or operation joins `FuzzModel`, with a seed that reaches it, written with the `session` and `keys` helpers.
-- After changing the layout, the log, the editor or the protocol, run `task fuzz-smoke`.
+- A new kind of input or operation joins `FuzzModel`, or `FuzzConsole` for blocks, with a seed that reaches it, written with the `session` and `keys` helpers.
+- After changing the layout, the log, the editor, `blocks` or the protocol, run `task fuzz-smoke`.
 
 ### Benchmarks
 
@@ -64,6 +66,6 @@ The guide in `docs/hugo/content/guide` is the reference for users. The README in
 - `CHANGELOG.md`;
 - the doc comments, which are the API reference.
 
-Every ```` ```go ```` block in the README and the guide must also be in `examples/guide/guide_test.go`, `examples/hello` or `examples/snake`, where it is compiled; `TestSnippets` names any that are not. The README's program and the one in `getting-started.md` are `examples/hello/main.go`. Output shown on a page is compared by the tests beside its code.
+Every ```` ```go ```` block in the README and the guide must also be in `examples/guide`, `examples/hello`, `examples/jobs` or `examples/snake`, where it is compiled; `TestSnippets` names any that are not. The README's program and the one in `getting-started.md` are `examples/hello/main.go`. Output shown on a page is compared by the tests beside its code.
 
 `task screenshots` redraws `docs/images` with ntrecord when the console's look changes. `task web:site` builds the guide and fails on a broken `relref`; its theme is a submodule (`git submodule update --init`). The site is published by a `v*` tag, or by hand.

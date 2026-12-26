@@ -7,6 +7,8 @@ weight: 60
 
 `con.Screen()` is what there is to draw: lines of text marked with what they are, not how they look. A renderer wraps them to a size and gives them colors.
 
+A console with [blocks]({{< relref "blocks" >}}) is drawn in the same ways, but it wraps its output itself. So it must be told its size with `con.SetSize`, using the numbers and the frame you draw it with, before the first frame and whenever they change.
+
 ## In a terminal
 
 `RenderTerm` returns exactly `h` lines, none wider than `w` cells, with the prompt on the last. To drop the console over a game, draw the game's rows and replace the ones it covers:
@@ -45,7 +47,7 @@ theme[ntconsole.RolePrompt] = ntconsole.Style{Bold: true, FG: ntconsole.Color{Se
 | `RoleEcho` | lines entered | grey |
 | `RolePrompt` | the prompt | bold green |
 | `RoleCursor` | the cursor | reversed |
-| `RoleSelection` | text selected with the mouse | reversed |
+| `RoleSelection` | selected text, and a marked block | reversed |
 
 ## On an image
 

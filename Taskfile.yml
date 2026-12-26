@@ -81,11 +81,13 @@ tasks:
           fi
         }
         if [ -n '{{.BASE}}' ]; then
-          # That commit's code, timed by today's benchmarks.
+          # That commit's code, timed by today's benchmarks of the packages it has.
           mkdir "$out/src"
           git archive -o "$out/src.tar" '{{.BASE}}'
           tar -x -f "$out/src.tar" -C "$out/src"
-          for f in $(git ls-files -co --exclude-standard '*bench_test.go'); do cp "$f" "$out/src/$f"; done
+          for f in $(git ls-files -co --exclude-standard '*bench_test.go'); do
+            if [ -d "$out/src/$(dirname "$f")" ]; then cp "$f" "$out/src/$f"; fi
+          done
         fi
         i=0
         while [ "$i" -lt {{.COUNT}} ]; do
@@ -145,6 +147,11 @@ tasks:
     desc: Run the smallest console program, the one in the README
     cmds:
       - go -C examples run ./hello
+
+  run-jobs:
+    desc: Run the console whose output opens and closes
+    cmds:
+      - go -C examples run ./jobs
 
   run-snake:
     desc: Run the game with a console above it

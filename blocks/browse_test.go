@@ -732,6 +732,30 @@ func TestKeysMatchMouse(t *testing.T) {
 	}
 }
 
+// What the mouse does that has no key, in a small panel and in a large one. The
+// rest is in TestKeysMatchMouse.
+func TestMouseWithoutKeys(t *testing.T) {
+	atSizes(t, func(t *testing.T, c *Console, bs []*Block) {
+		p := newPointer(t, c)
+		p.quick(3, 6, rowOf(c, "fetch sprites"))
+		if !c.IsOpen(bs[0]) || c.HasSelection() {
+			t.Errorf("after three quick clicks: open %v, selection %v", c.IsOpen(bs[0]), c.HasSelection())
+		}
+		c.SetOpen(bs[0], false)
+		p.now = p.now.Add(time.Second)
+		p.quick(2, 6, rowOf(c, "hall-2.txt"))
+		wantCopy(t, c, "hall-2.txt:14:")
+
+		c.CopyOnRelease = false
+		p.now = p.now.Add(time.Second)
+		p.dragFrom(2, rowOf(c, "hall-2.txt"), 8, rowOf(c, "hall-2.txt"))
+		wantCopy(t, c, "")
+		wantSelection(t, c, "hall-2.")
+		press(c, "ctrl+c")
+		wantCopy(t, c, "hall-2.")
+	})
+}
+
 func TestHintFits(t *testing.T) {
 	for w := 1; w <= 80; w++ {
 		c := newCon(t, w, 8)

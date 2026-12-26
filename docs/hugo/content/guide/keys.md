@@ -65,3 +65,42 @@ Scrolled back, the view holds still while output arrives below it, and its last 
 | esc, or a click on the prompt | drops the selection |
 
 A selection stays on its text through scrolling, resizing and new output.
+
+## Blocks
+
+A console with [output that opens and closes]({{< relref "blocks" >}}) has all of the above. At the prompt, these are added:
+
+| Keys | Do |
+| --- | --- |
+| alt+up, ctrl+o | browse the blocks, from the newest in view |
+| ctrl+t | change how much shows: normal, verbose, summary |
+| esc | drop the mark from a block that is still marked, once no menu, list or search is open |
+
+While browsing, one block is marked, and the prompt's row shows the keys that work:
+
+| Keys | Do |
+| --- | --- |
+| up, down | the block before or after; down from the last goes back to the prompt |
+| enter | opens or closes the block |
+| right | opens the block; when it is open, goes into its lines |
+| up, down in the lines | the line before or after |
+| left | from the lines, back to the block; from the block, closes it |
+| shift+up, shift+down | select whole lines, across blocks too |
+| ctrl+c | copy the lines selected, the marked line or the block's text, and go back to the prompt |
+| esc | go back a step: selection, lines, block, prompt |
+| pgup, pgdown, ctrl+home, ctrl+end | scroll |
+| anything else | goes back to the prompt, which gets the key |
+
+The mouse adds:
+
+| Action | Does |
+| --- | --- |
+| click on a title | opens or closes the block |
+| click on "more below" | goes to the newest output |
+| drag from a title | selects titles and text, across blocks |
+
+The keys for browsing and for the level of detail can be changed:
+
+```go
+con.Keys.Detail = ntconsole.Binding{"alt+t"}
+```

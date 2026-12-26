@@ -119,13 +119,14 @@ func main() {
 }
 ```
 
-[Getting started](https://nimbleterminal.github.io/ntconsole/docs/guide/getting-started/) explains each part, and [Putting it in a game](https://nimbleterminal.github.io/ntconsole/docs/guide/hosting/) covers opening, closing and sharing the keys.
+[Getting started](https://nimbleterminal.github.io/ntconsole/docs/guide/getting-started/) explains each part, and [Putting it in a game](https://nimbleterminal.github.io/ntconsole/docs/guide/hosting/) covers opening, closing and sharing the keys. For a program with more to show than lines, such as the steps of a build, `blocks.New` makes the same console with [output that opens and closes](https://nimbleterminal.github.io/ntconsole/docs/guide/blocks/).
 
 ## Packages
 
 | Package | Purpose | Builds for |
 | --- | --- | --- |
 | [`ntconsole`](https://pkg.go.dev/nimbleterminal.dev/ntconsole) | The console, and drawing it as terminal text. Imports only the standard library and `charmbracelet/x/ansi` | native, `js/wasm`, TinyGo |
+| [`ntconsole/blocks`](./blocks) | The console with output made of blocks, which open and close | native, `js/wasm`, TinyGo |
 | [`ntconsole/teaconsole`](./teaconsole) | Turns Bubble Tea v2 keys, pastes and mouse events into the console's, and copies to the clipboard | native, `js/wasm` |
 | [`ntconsole/tinyconsole`](./tinyconsole) | Draws the console onto an image with TinyBubbles, in the Tiny5 Mono pixel font | native, `js/wasm`, TinyGo |
 | [`ntconsole/remote`](./remote) | Lets another process on the machine enter lines and read the log | native |
@@ -137,6 +138,7 @@ The [examples](./examples) are a separate Go module, so the library does not inh
 | Example | Run | Shows |
 | --- | --- | --- |
 | [`hello`](./examples/hello) | `task run-hello` | The program above |
+| [`jobs`](./examples/jobs) | `task run-jobs` | Output that opens and closes: the steps of a build, one of which fails |
 | [`snake`](./examples/snake) | `task run-snake`, or [in the browser](https://nimbleterminal.github.io/ntconsole/) | A game with a console above it: commands that change it as it runs, completion, background output, copying and saved history |
 
 Without [Task](https://taskfile.dev), use `go -C examples run ./snake`.
@@ -147,6 +149,7 @@ Without [Task](https://taskfile.dev), use `go -C examples run ./snake`.
 | --- | --- |
 | Arguments, completion, help | [Commands](https://nimbleterminal.github.io/ntconsole/docs/guide/commands/) · [The command menu](https://nimbleterminal.github.io/ntconsole/docs/guide/menu/) |
 | Writing to the log, goroutines | [Output and background work](https://nimbleterminal.github.io/ntconsole/docs/guide/output/) |
+| Output that opens and closes | [Output that opens and closes](https://nimbleterminal.github.io/ntconsole/docs/guide/blocks/) |
 | Keys, size, mouse, clipboard | [Putting it in a game](https://nimbleterminal.github.io/ntconsole/docs/guide/hosting/) |
 | Frames, colors, images, your own renderer | [Drawing](https://nimbleterminal.github.io/ntconsole/docs/guide/drawing/) |
 | Keeping lines between runs | [History](https://nimbleterminal.github.io/ntconsole/docs/guide/history/) |

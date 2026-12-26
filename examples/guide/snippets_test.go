@@ -30,7 +30,7 @@ func lines(s string) string {
 
 func TestSnippets(t *testing.T) {
 	var code strings.Builder
-	for _, pattern := range []string{"*.go", "../hello/*.go", "../snake/*.go", root + "/*.go"} {
+	for _, pattern := range []string{"*.go", "../hello/*.go", "../jobs/*.go", "../snake/*.go", root + "/*.go"} {
 		files, err := filepath.Glob(pattern)
 		if err != nil || len(files) == 0 {
 			t.Fatalf("%s: no files, %v", pattern, err)
