@@ -45,6 +45,7 @@ type Console struct {
 	cache    rowCache
 	pos      position // where the view is scrolled to
 	sel      selection
+	mark     mark
 
 	frames [4]*drawn // the last Screens returned, the newest at frame
 	frame  int
@@ -104,6 +105,7 @@ func (c *Console) Clear() {
 	c.Log.Clear()
 	c.Feed.clear()
 	c.pos = position{}
+	c.mark = mark{}
 	c.ClearSelection()
 }
 
@@ -178,6 +180,7 @@ func (c *Console) Update(k ntconsole.Key) (handled bool) {
 	}
 	if isKey(k, 0, ntconsole.KeyEsc) && c.HasSelection() {
 		c.ClearSelection() // before anything else that esc ends
+		c.showMark()
 		return true
 	}
 	if isKey(k, ntconsole.ModCtrl, 'c') && c.HasSelection() {
@@ -186,10 +189,25 @@ func (c *Console) Update(k ntconsole.Key) (handled bool) {
 			c.copyText(text)
 		}
 		c.ClearSelection()
+		c.mark = mark{}
 		return true
 	}
 	if c.Keys.Detail.Matches(k) {
 		c.SetDetail(c.detail.nextDetail())
+		return true
+	}
+	if c.browsing() {
+		if c.browseKeys(k) || c.scrollKeys(k) { // both have shift+up
+			return true
+		}
+		c.stopBrowsing(true) // the prompt gets the key
+	}
+	if c.Keys.Browse.Matches(k) {
+		c.Browse()
+		return true
+	}
+	if isKey(k, 0, ntconsole.KeyEsc) && !c.Model.Busy() && c.hasMark() {
+		c.mark = mark{}
 		return true
 	}
 	return c.scrollKeys(k) || c.pass(k)
@@ -199,10 +217,10 @@ func isKey(k ntconsole.Key, mod ntconsole.Mod, code rune) bool {
 	return !k.Paste && k.Mod == mod && k.Code == code
 }
 
-// Busy reports whether the Model is busy (see [ntconsole.Model.Busy]) or text
-// is selected. A program can use it to let esc finish those before its own use
-// of esc.
-func (c *Console) Busy() bool { return c.Model.Busy() || c.HasSelection() }
+// Busy reports whether the Model is busy (see [ntconsole.Model.Busy]), text is
+// selected, the blocks are being browsed, or one is marked. A program can use
+// it to let esc finish those before its own use of esc.
+func (c *Console) Busy() bool { return c.Model.Busy() || c.HasSelection() || c.hasMark() }
 
 // pass gives k to the Model.
 func (c *Console) pass(k ntconsole.Key) (handled bool) {
@@ -213,6 +231,9 @@ func (c *Console) pass(k ntconsole.Key) (handled bool) {
 	handled = c.Model.Update(k)
 	c.begin()
 	c.Feed.mu.Unlock()
+	if c.entered {
+		c.mark.kept = false // that was the line it was kept for
+	}
 	c.passing, c.entered = false, false
 	return handled
 }
@@ -225,10 +246,15 @@ func (c *Console) Screen() ntconsole.Screen {
 	if !c.sized() {
 		return s
 	}
-	room := c.room(s)
 	v := c.begin()
 	defer c.Feed.mu.Unlock()
+	if c.findMark(v) && c.mark.on {
+		s = ntconsole.Screen{Following: true, Prompt: v.hint(c.mark.at)}
+		s.Cursor = len(s.Prompt.Text())
+	}
+	room := c.room(s)
 	c.fit(v, room)
+	c.holdMark(v, room)
 	if c.pos.back {
 		s.Following = false
 		room-- // the marker
@@ -239,6 +265,8 @@ func (c *Console) Screen() ntconsole.Screen {
 	}
 	if start, end, ok := c.selected(v); ok {
 		markSelected(rows, start, end)
+	} else {
+		c.drawMark(v, rows)
 	}
 	s.Log = make([]ntconsole.Line, len(rows))
 	for i, r := range rows {

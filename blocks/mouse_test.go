@@ -502,9 +502,11 @@ func TestSelectionAllocs(t *testing.T) {
 	for i, n := range []int{100, 9800} {
 		c := newConOf(t, 100, 30, ntconsole.Options{LogMax: 20000})
 		fillLines(c, n, false)
-		first, _ := viewOf(c.Feed, Normal, 100).first()
-		last, _ := viewOf(c.Feed, Normal, 100).last()
-		c.selectLines(first, last)
+		v := c.begin()
+		first, _ := v.first()
+		last, _ := v.last()
+		c.selectLines(v, first, last)
+		c.Feed.mu.Unlock()
 		got[i] = frameAllocs(c)
 		if text, ok := c.Selection(); !ok || strings.Count(text, "\n") != n+n/100-1 {
 			t.Errorf("%d lines: %d selected", n, strings.Count(text, "\n")+1)

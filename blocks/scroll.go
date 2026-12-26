@@ -52,15 +52,17 @@ func scrollKey(k ntconsole.Key, page int) (delta int, ok bool) {
 	return 0, false
 }
 
-// scrollKeys handles a scrolling key and reports whether k is one. The Model
-// has it too: it closes a list or ends a search, as any key does. Its log is
-// not drawn, and is made to follow again.
+// scrollKeys handles a scrolling key and reports whether k is one. While
+// typing the Model has it too: it closes a list or ends a search, as any key
+// does. Its log is not drawn, and is made to follow again.
 func (c *Console) scrollKeys(k ntconsole.Key) bool {
 	if _, ok := scrollKey(k, 1); !ok {
 		return false
 	}
-	c.pass(k)
-	c.Log.Scroll(ntconsole.Key{Code: ntconsole.KeyEnd, Mod: ntconsole.ModCtrl}, 1)
+	if !c.mark.on {
+		c.pass(k)
+		c.Log.Scroll(ntconsole.Key{Code: ntconsole.KeyEnd, Mod: ntconsole.ModCtrl}, 1)
+	}
 	if !c.sized() {
 		return true
 	}
@@ -69,6 +71,7 @@ func (c *Console) scrollKeys(k ntconsole.Key) bool {
 	defer c.Feed.mu.Unlock()
 	delta, _ := scrollKey(k, page(room))
 	c.scrollBy(v, room, delta)
+	c.mark.first, c.mark.some = false, false // it may go out of view
 	return true
 }
 
@@ -83,7 +86,7 @@ func (c *Console) roomNow() int {
 	c.Feed.mu.Lock()
 	c.notice()
 	c.Feed.mu.Unlock()
-	if c.entered {
+	if c.entered || c.mark.on { // browsing hides a menu
 		return c.h - 1
 	}
 	return c.room(c.PromptScreen())
@@ -270,16 +273,16 @@ func (v view) height(p place, limit int) int {
 	return min(d, limit)
 }
 
-// align scrolls so that the row of p, a title or a shared row, is r rows below
-// the top of the view, or higher if the n rows from it on would not fit: they
-// all show, or as many as there is room for.
-func (c *Console) align(v view, p place, r, n, room int) {
+// align scrolls so that at is r rows below the top of the view, or higher if
+// the n rows from it on would not fit: they all show, or as many as there is
+// room for.
+func (c *Console) align(v view, at rowAt, r, n, room int) {
 	bottom := func(size int) rowAt {
 		top := r
 		if top+n > size {
 			top = max(0, size-n)
 		}
-		b, _ := v.move(rowAt{p, 0}, size-1-top)
+		b, _ := v.move(at, size-1-top)
 		return b
 	}
 	last, _ := v.lastRow()
@@ -368,8 +371,8 @@ func (c *Console) fold(b *Block, shared, open bool) {
 			r = n
 		}
 		r += v.distance(first, rowAt{p, 0}, n+1)
-		c.align(v, p, r, v.height(p, n+1), room)
+		c.align(v, rowAt{p, 0}, r, v.height(p, n+1), room)
 	case !above && !below || inside:
-		c.align(v, before, r, 1, room)
+		c.align(v, first, r, 1, room)
 	}
 }

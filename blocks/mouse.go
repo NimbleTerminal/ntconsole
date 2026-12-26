@@ -256,7 +256,8 @@ func markSelected(rows []row, start, end point) {
 // A click on a title, or on the row that several share, opens or closes what
 // is under it, and more clicks there in quick succession do nothing. A click
 // on the "more below" marker goes to the newest. A drag, a double and a triple
-// click select text, titles included, and the wheel scrolls.
+// click select text, titles included, and the wheel scrolls. Any press ends
+// browsing.
 func (c *Console) Mouse(ev ntconsole.Mouse, s ntconsole.Screen, w, h int, f *ntconsole.Frame) bool {
 	if ev.Time.IsZero() {
 		ev.Time = time.Now()
@@ -313,11 +314,13 @@ func (c *Console) scroll(s ntconsole.Screen, delta int) {
 	v := c.begin()
 	defer c.Feed.mu.Unlock()
 	c.scrollBy(v, room, delta)
+	c.mark.first, c.mark.some = false, false // it may go out of view
 }
 
 func (c *Console) press(ev ntconsole.Mouse, s ntconsole.Screen, w, h int, f *ntconsole.Frame) {
 	sel := &c.sel
 	p, where := c.hit(s, w, h, f, ev.X, ev.Y)
+	c.mark = mark{}
 	since := ev.Time.Sub(sel.lastAt)
 	quick := sel.clicks > 0 && ev.X == sel.lastX && ev.Y == sel.lastY && since >= 0 && since <= multiClickTime
 	sel.lastAt, sel.lastX, sel.lastY = ev.Time, ev.X, ev.Y
@@ -398,10 +401,9 @@ func (c *Console) drag(ev ntconsole.Mouse, s ntconsole.Screen, w, h int, f *ntco
 	sel.head = p
 }
 
-// selectLines selects whole lines, from one to another in either order.
-func (c *Console) selectLines(from, to place) {
-	v := c.begin()
-	defer c.Feed.mu.Unlock()
+// selectLines selects whole lines, from one that is shown to another, in
+// either order. The caller holds Feed.mu.
+func (c *Console) selectLines(v view, from, to place) {
 	c.sel.on, c.sel.dragging, c.sel.edge = true, false, 0
 	c.sel.anchor = part{from, 0, len(v.text(from))}
 	c.sel.head = part{to, 0, len(v.text(to))}
