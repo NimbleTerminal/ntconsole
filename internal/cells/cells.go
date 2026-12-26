@@ -96,6 +96,25 @@ func Truncate(cs []Cell, w int) []Cell {
 	return cs
 }
 
+// Fit returns the longest start of text, a span that starts at byte off of its
+// line, that fits in w cells. It is Truncate of Append, but reads no more of
+// text than it returns.
+func Fit(text string, off int, role uint8, w int) []Cell {
+	var cs []Cell
+	for used := 0; text != ""; {
+		g, _ := FirstGrapheme(text)
+		n := len(cs)
+		cs = Append(cs, g, off, role)
+		if len(cs) > n {
+			if used += cs[n].W; used > w {
+				return cs[:n]
+			}
+		}
+		text, off = text[len(g):], off+len(g)
+	}
+	return cs
+}
+
 // Wrap breaks cs into rows of at most w cells. It breaks after a space when
 // the row has one past its first word, and otherwise inside the word. A
 // grapheme wider than w is dropped.

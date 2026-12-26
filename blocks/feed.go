@@ -120,6 +120,8 @@ type Block struct {
 	part  []byte     // the unfinished line as it was written
 	begun bool       // text ends in an unfinished line
 	stale bool       // which is not up to date with part
+	was   int        // the base before the last Replace: lines from there to base are the text it replaced
+	hand  int8       // opened (1) or closed (-1) by hand, or 0
 	run   *run       // the titled blocks it is among; nil for a plain one
 }
 
@@ -138,6 +140,7 @@ type run struct {
 	first, n int            // the first one's id, and how many
 	states   [numStates]int // how many are in each state
 	titles   []titleCount   // each different title, in the order they first came
+	open     bool           // its shared row is open
 }
 
 type titleCount struct {
@@ -197,6 +200,7 @@ func (f *Feed) fit() {
 		clear(b.text[:n])
 		b.text = b.text[n:]
 		b.base += n
+		b.was = b.base
 		b.lost += n
 		f.lines -= n
 	}
@@ -346,7 +350,7 @@ func (b *Block) Append(lines ...ntconsole.Line) {
 // A line break in one starts another line.
 func (b *Block) Replace(lines ...ntconsole.Line) {
 	b.change(func() {
-		b.base += len(b.text)
+		b.was, b.base = b.base, b.base+len(b.text)
 		b.lost = 0
 		b.part, b.begun, b.stale = nil, false, false
 		b.text = appendLines(nil, lines)
@@ -530,4 +534,27 @@ func (r *run) title(most int) string {
 		}
 	}
 	return out.String()
+}
+
+// titleLen is the length of title(0).
+func (r *run) titleLen() int {
+	n := max(0, 2*(len(r.titles)-1))
+	for _, t := range r.titles {
+		n += len(t.title)
+		if t.n > 1 {
+			n += len(" ×")
+			for c := t.n; c > 0; c /= 10 {
+				n++
+			}
+		}
+	}
+	return n
+}
+
+// note is the note of its shared row: how many failed, if any did.
+func (r *run) note() string {
+	if n := r.states[Failed]; n > 0 {
+		return strconv.Itoa(n) + " failed"
+	}
+	return ""
 }

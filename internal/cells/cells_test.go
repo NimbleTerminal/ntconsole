@@ -97,3 +97,19 @@ func TestRunIsOfOneRole(t *testing.T) {
 		t.Errorf("runs %q, want %q", got, want)
 	}
 }
+
+// Fit is Truncate of Append, but reads no more of the text than it needs.
+func TestFit(t *testing.T) {
+	for _, s := range []string{"", "hello", "日本語 x", "e\u0301\u0301 \u200d x", "a\tb\x1b\xffc", "👩‍👩‍👧‍👦🇺🇸☺\ufe0f"} {
+		for w := range 12 {
+			got, want := Fit(s, 3, 2, w), Truncate(Append(nil, s, 3, 2), w)
+			if !slices.Equal(got, want) {
+				t.Errorf("Fit(%q, %d) = %+v, want %+v", s, w, got, want)
+			}
+		}
+	}
+	long := string(slices.Repeat([]byte("x"), 1<<20))
+	if n := testing.AllocsPerRun(5, func() { Fit(long, 0, 0, 4) }); n > 5 {
+		t.Errorf("%v allocations to take four cells of a megabyte", n)
+	}
+}
