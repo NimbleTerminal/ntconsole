@@ -1,0 +1,430 @@
+// Copyright (c) 2026 Neomantra Corp.
+
+package blocks
+
+import (
+	"fmt"
+	"math/rand/v2"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"nimbleterminal.dev/ntconsole"
+)
+
+const moreBelow = "-- more below --"
+
+// addLines gives b n numbered lines.
+func addLines(b *Block, n int) {
+	for i := range n {
+		fmt.Fprintf(b, "%s line %d\n", b.Info().Title, i)
+	}
+}
+
+// steps adds n closed blocks titled step 0 and so on, each with lines.
+func steps(c *Console, n, lines int) []*Block {
+	var bs []*Block
+	for i := range n {
+		b := c.Feed.Add(Info{Title: fmt.Sprint("step ", i)})
+		addLines(b, lines)
+		bs = append(bs, b)
+	}
+	return bs
+}
+
+// rowOf is the row that contains text, or -1.
+func rowOf(c *Console, text string) int {
+	return slices.IndexFunc(rows(c), func(r string) bool { return strings.Contains(r, text) })
+}
+
+func wantFollowing(t *testing.T, c *Console, want bool) {
+	t.Helper()
+	if got := c.Screen().Following; got != want {
+		t.Errorf("following %v, want %v:\n%s", got, want, strings.Join(rows(c), "\n"))
+	}
+}
+
+// Over a log without blocks, the scrolling keys do what they do in the plain
+// console.
+func TestScrollKeys(t *testing.T) {
+	for _, size := range [][2]int{{40, 9}, {24, 31}, {11, 5}, {40, 2}, {7, 3}} {
+		w, h := size[0], size[1]
+		c, m := newCon(t, w, h), plainModel(t, w, h)
+		for i := range 30 {
+			text := fmt.Sprintf("line %d %s", i, strings.Repeat("word ", i%7))
+			if i%5 == 0 {
+				text = strings.Repeat(" ", i) + "deep"
+			}
+			c.Log.Add(ntconsole.KindOutput, text)
+			m.Log.Add(ntconsole.KindOutput, text)
+		}
+		keys := []string{"pgup", "pgup", "shift+up", "shift+down", "pgdown", "ctrl+home", "shift+up", "shift+down", "shift+down", "ctrl+end", "shift+down", "shift+up", "shift+up", "ctrl+home", "pgdown"}
+		rng := rand.New(rand.NewPCG(1, 2))
+		for range 200 {
+			keys = append(keys, keys[rng.IntN(15)])
+		}
+		for i, k := range keys {
+			if !press(c, k) {
+				t.Errorf("%s is not used", k)
+			}
+			m.Update(key(k))
+			if got, want := rows(c), rowsOf(m.Screen(), w, h); !slices.Equal(got, want) {
+				t.Fatalf("%d×%d after key %d, %s:\n%s\nwant:\n%s", w, h, i, k, strings.Join(got, "\n"), strings.Join(want, "\n"))
+			}
+		}
+	}
+}
+
+func plainModel(t *testing.T, w, h int) *ntconsole.Model {
+	t.Helper()
+	m, err := ntconsole.New(ntconsole.Options{Prompt: "> ", Slash: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	m.SetSize(w, h, nil)
+	return m
+}
+
+func TestScrollKeyWithMenuOpen(t *testing.T) {
+	c, m := newConOf(t, 40, 12, ntconsole.Options{Slash: true}), plainModel(t, 40, 12)
+	for i := range 30 {
+		c.Log.Add(ntconsole.KindOutput, fmt.Sprint("line ", i))
+		m.Log.Add(ntconsole.KindOutput, fmt.Sprint("line ", i))
+	}
+	for _, k := range []string{"/", "pgup", "shift+up", "esc", "ctrl+r", "pgup", "a"} {
+		press(c, k)
+		m.Update(key(k))
+		if got, want := rows(c), rowsOf(m.Screen(), 40, 12); !slices.Equal(got, want) {
+			t.Errorf("after %s:\n%s\nwant:\n%s", k, strings.Join(got, "\n"), strings.Join(want, "\n"))
+		}
+		if in := c.Model; in.Busy() != m.Busy() {
+			t.Errorf("after %s the prompt is busy: %v, want %v", k, in.Busy(), m.Busy())
+		}
+	}
+}
+
+func TestHoldsStill(t *testing.T) {
+	c := newCon(t, 40, 9)
+	bs := steps(c, 20, 2)
+	c.SetOpen(bs[4], true)
+	press(c, "ctrl+home", "pgdown")
+	want := rows(c)
+	if want[7] != moreBelow || want[8] != ">" {
+		t.Fatalf("scrolled back:\n%s", strings.Join(want, "\n"))
+	}
+	for i := range 20 {
+		c.Log.Add(ntconsole.KindOutput, fmt.Sprint("new ", i))
+		c.Feed.Add(Info{Title: "new"})
+	}
+	if got := rows(c); !slices.Equal(got, want) {
+		t.Errorf("new output moved the view:\n%s\nfrom:\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
+	}
+}
+
+// A line that grows under a view scrolled back to its last row does not take
+// the view along.
+func TestHoldsStillOnGrowingLine(t *testing.T) {
+	c := newCon(t, 20, 6)
+	steps(c, 8, 0)
+	b := c.Feed.Add(Info{Title: "log", Open: true})
+	fmt.Fprint(b, "one two three four five six")
+	c.Feed.Add(Info{Title: "last"})
+	c.Feed.Add(Info{Title: "very last"})
+	press(c, "shift+up")
+	want := rows(c)
+	fmt.Fprint(b, " seven eight nine ten eleven twelve thirteen")
+	if got := rows(c); !slices.Equal(got[:3], want[:3]) {
+		t.Errorf("moved to:\n%s\nfrom:\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
+	}
+}
+
+func TestEnterFollows(t *testing.T) {
+	c := newCon(t, 40, 9)
+	steps(c, 12, 2)
+	press(c, "ctrl+home")
+	wantFollowing(t, c, false)
+	enter(c, "nonsense")
+	wantFollowing(t, c, true)
+	if rowOf(c, "> nonsense") < 0 {
+		t.Errorf("the line entered is not in view:\n%s", strings.Join(rows(c), "\n"))
+	}
+	// A line that came from elsewhere does not move the view.
+	press(c, "ctrl+home")
+	want := rows(c)
+	c.Run("nonsense")
+	c.Log.Add(ntconsole.KindEcho, "> logged by the program")
+	if got := rows(c); !slices.Equal(got, want) {
+		t.Errorf("a remote line moved the view:\n%s", strings.Join(got, "\n"))
+	}
+}
+
+func TestOpenFits(t *testing.T) {
+	c := newCon(t, 40, 9)
+	bs := steps(c, 12, 3)
+	if got := rowOf(c, "step 11"); got != 7 {
+		t.Fatalf("the last title is on row %d", got)
+	}
+	c.SetOpen(bs[11], true)
+	if !c.IsOpen(bs[11]) {
+		t.Error("not open")
+	}
+	if got := rowOf(c, "step 11 line 0"); got != 5 || rowOf(c, "step 11 line 2") != 7 {
+		t.Errorf("not all of it shows:\n%s", strings.Join(rows(c), "\n"))
+	}
+	wantFollowing(t, c, true)
+
+	// One in the middle stays where it is, and what is below moves down.
+	c.SetOpen(bs[8], true)
+	if got := rowOf(c, "step 8"); got != 1 || rowOf(c, "step 8 line 2") != 4 {
+		t.Errorf("opened in the middle:\n%s", strings.Join(rows(c), "\n"))
+	}
+	wantFollowing(t, c, false)
+
+	// One too low for all of its text moves up, just far enough.
+	c.SetOpen(bs[8], false)
+	c.SetOpen(bs[11], false)
+	press(c, "ctrl+home")
+	c.SetOpen(bs[6], true) // on the lowest row of 7
+	if got := rowOf(c, "step 6"); got != 3 || rowOf(c, "step 6 line 2") != 6 {
+		t.Errorf("opened on the lowest row:\n%s", strings.Join(rows(c), "\n"))
+	}
+}
+
+func TestOpenTaller(t *testing.T) {
+	c := newCon(t, 40, 9)
+	bs := steps(c, 12, 30)
+	for _, i := range []int{11, 9, 3} { // in view twice, and out of it
+		c.SetOpen(bs[i], true)
+		if got := rowOf(c, fmt.Sprintf("▾ step %d", i)); got != 0 {
+			t.Errorf("step %d is on row %d:\n%s", i, got, strings.Join(rows(c), "\n"))
+		}
+		wantFollowing(t, c, false)
+	}
+}
+
+// SetOpen shows a block that is out of view, open already or not.
+func TestOpenOutOfView(t *testing.T) {
+	c := newCon(t, 40, 9)
+	bs := steps(c, 40, 2)
+	c.SetOpen(bs[3], true)
+	if got := rowOf(c, "step 3 line 1"); got != 2 {
+		t.Errorf("one above the view:\n%s", strings.Join(rows(c), "\n"))
+	}
+	c.SetOpen(bs[30], true)
+	if got := rowOf(c, "step 30 line 1"); got != 6 {
+		t.Errorf("one below the view:\n%s", strings.Join(rows(c), "\n"))
+	}
+	press(c, "ctrl+end")
+	c.SetOpen(bs[3], true)
+	if got := rowOf(c, "step 3 line 1"); got != 2 {
+		t.Errorf("one that is open:\n%s", strings.Join(rows(c), "\n"))
+	}
+}
+
+func TestCloseKeepsTitle(t *testing.T) {
+	c := newCon(t, 40, 9)
+	bs := steps(c, 40, 5)
+	c.SetOpen(bs[20], true)
+	at := rowOf(c, "▾ step 20")
+	c.toggle(place{bs[20].id, lineTitle})
+	if got := rowOf(c, "▸ step 20"); got != at || c.IsOpen(bs[20]) {
+		t.Errorf("the title went from row %d to %d", at, got)
+	}
+	c.toggle(place{bs[20].id, lineTitle})
+	if got := rowOf(c, "▾ step 20"); got != at || !c.IsOpen(bs[20]) {
+		t.Errorf("opened again, the title went from row %d to %d", at, got)
+	}
+	// From a view that begins inside the block.
+	addLines(bs[20], 40)
+	c.SetOpen(bs[20], true)
+	press(c, "pgdown")
+	if got := rowOf(c, "step 20 line 1"); got != 0 {
+		t.Fatalf("the view does not begin inside the block:\n%s", strings.Join(rows(c), "\n"))
+	}
+	c.SetOpen(bs[20], false)
+	if got := rowOf(c, "▸ step 20"); got != 0 {
+		t.Errorf("closed from inside, its title is on row %d:\n%s", got, strings.Join(rows(c), "\n"))
+	}
+	// Closing a block that is not in view does not move the view.
+	c.SetOpen(bs[2], true)
+	c.SetOpen(bs[35], true)
+	c.SetOpen(bs[20], true)
+	want := rows(c)
+	c.SetOpen(bs[2], false)
+	c.SetOpen(bs[35], false)
+	if got := rows(c); !slices.Equal(got, want) {
+		t.Errorf("closing others moved the view:\n%s\nfrom:\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
+	}
+	press(c, "ctrl+end")
+	c.SetOpen(bs[20], false)
+	wantFollowing(t, c, true)
+}
+
+func TestCloseLeavesNoBlankRows(t *testing.T) {
+	c := newCon(t, 40, 9)
+	bs := steps(c, 10, 30)
+	c.SetOpen(bs[9], true)
+	c.SetOpen(bs[9], false)
+	if got := rowOf(c, "▸ step 9"); got != 7 {
+		t.Errorf("the last title is on row %d:\n%s", got, strings.Join(rows(c), "\n"))
+	}
+	wantFollowing(t, c, true)
+}
+
+func TestSetOpenFromCommand(t *testing.T) {
+	c := newConOf(t, 40, 12, ntconsole.Options{Slash: true})
+	bs := steps(c, 20, 6)
+	command(t, c, "show", func(*ntconsole.Ctx) error {
+		c.SetOpen(bs[4], true)
+		return nil
+	})
+	press(c, "ctrl+home")
+	within(t, 2*time.Second, "a command that opens a block", func() { enter(c, "/show") })
+	if !c.IsOpen(bs[4]) || rowOf(c, "▾ step 4") != 0 || rowOf(c, "step 4 line 5") != 6 {
+		t.Errorf("opened by a command:\n%s", strings.Join(rows(c), "\n"))
+	}
+	// In Summary the row it is under opens too.
+	c.SetDetail(Summary)
+	enter(c, "/show")
+	if !c.IsOpen(bs[4]) || rowOf(c, "step 4 line 5") < 0 {
+		t.Errorf("opened by a command, in Summary:\n%s", strings.Join(rows(c), "\n"))
+	}
+	press(c, "ctrl+home")
+	if got := rows(c)[0]; !strings.HasPrefix(got, "▾ step 0, step 1") {
+		t.Errorf("the shared row is %q", got)
+	}
+}
+
+// A block opened by hand does not vanish when a neighbor joins it on a shared
+// row, and one closed again does not open the row.
+func TestSharedRowKeepsOpened(t *testing.T) {
+	for _, open := range []bool{true, false} {
+		c := newCon(t, 40, 9)
+		c.SetDetail(Summary)
+		b := c.Feed.Add(Info{Title: "a"})
+		addLines(b, 1)
+		c.SetOpen(b, true)
+		c.SetOpen(b, open)
+		c.Feed.Add(Info{Title: "b"})
+		if got := c.IsOpen(b); got != open {
+			t.Errorf("opened by hand %v, then a neighbor: open %v", open, got)
+		}
+		if got := rowOf(c, "a line 0") >= 0; got != open {
+			t.Errorf("opened by hand %v, then a neighbor: its text shows %v", open, got)
+		}
+	}
+}
+
+func TestToggleSharedRow(t *testing.T) {
+	c := newCon(t, 40, 9)
+	bs := steps(c, 3, 2)
+	c.SetDetail(Summary)
+	p := place{bs[0].id, lineShared}
+	c.toggle(p)
+	wantRows(t, c, "\n\n\n\n▾ step 0, step 1, step 2\n▸ step 0\n▸ step 1\n▸ step 2\n>")
+	c.toggle(p)
+	wantRows(t, c, "\n\n\n\n\n\n\n▸ step 0, step 1, step 2\n>")
+	c.toggle(place{bs[1].id, lineTitle}) // not shown: nothing to toggle
+	if bs[1].hand != 0 {
+		t.Error("a title that is not shown was toggled")
+	}
+}
+
+// SetOpen does nothing for a plain block, and for one that is not in the feed.
+func TestSetOpenElsewhere(t *testing.T) {
+	c := newCon(t, 40, 9)
+	plain := c.Feed.Add(Info{})
+	c.SetOpen(plain, false)
+	if !c.IsOpen(plain) {
+		t.Error("a plain block was closed")
+	}
+	c.SetOpen(nil, true)
+	c.SetOpen(newCon(t, 9, 9).Feed.Add(Info{Title: "x"}), true)
+	gone := c.Feed.Add(Info{Title: "x"})
+	c.Clear()
+	c.SetOpen(gone, true)
+	if c.IsOpen(gone) {
+		t.Error("a block that is gone was opened")
+	}
+	c = newCon(t, 0, 0) // before the size is known
+	b := c.Feed.Add(Info{Title: "x"})
+	c.SetOpen(b, true)
+	if !c.IsOpen(b) {
+		t.Error("not opened before SetSize")
+	}
+}
+
+func TestBackgroundOpenDoesNotScroll(t *testing.T) {
+	c := newCon(t, 40, 9)
+	bs := steps(c, 30, 4)
+	press(c, "pgup")
+	want := rows(c)
+	for _, i := range []int{2, 29} {
+		bs[i].Update(func(i *Info) { i.Open, i.State = true, None })
+	}
+	if got := rows(c); !slices.Equal(got, want) {
+		t.Errorf("moved to:\n%s\nfrom:\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
+	}
+}
+
+func TestResizeKeepsText(t *testing.T) {
+	c := newCon(t, 40, 9)
+	steps(c, 10, 0)
+	b := c.Feed.Add(Info{Title: "story", Open: true})
+	for i := range 80 {
+		fmt.Fprintf(b, "word%02d ", i)
+	}
+	press(c, "shift+up", "shift+up", "shift+up")
+	word, _, _ := strings.Cut(strings.TrimSpace(rows(c)[6]), " ") // the lowest row above the marker
+	if !strings.HasPrefix(word, "word") {
+		t.Fatalf("not in the text:\n%s", strings.Join(rows(c), "\n"))
+	}
+	for _, w := range []int{25, 60, 13, 40} {
+		c.SetSize(w, 9, nil)
+		if rowOf(c, word) < 0 {
+			t.Errorf("at %d cells %s went out of view:\n%s", w, word, strings.Join(rows(c), "\n"))
+		}
+	}
+	// Two changes with no frame between them.
+	c.SetSize(12, 9, nil)
+	c.SetSize(50, 9, nil)
+	if rowOf(c, word) < 0 {
+		t.Errorf("after two changes %s went out of view:\n%s", word, strings.Join(rows(c), "\n"))
+	}
+}
+
+func TestDetailKeepsPlace(t *testing.T) {
+	c := newCon(t, 40, 9)
+	for i := range 12 {
+		c.Log.Add(ntconsole.KindEcho, fmt.Sprint("> build ", i))
+		for j := range 3 {
+			b := c.Feed.Add(Info{Title: fmt.Sprintf("step %d.%d", i, j), Open: true})
+			addLines(b, 3)
+		}
+	}
+	for rowOf(c, "step 6.1 line 1") != 6 {
+		press(c, "shift+up")
+	}
+	c.SetDetail(Summary)
+	if got := rowOf(c, "▸ step 6.0, step 6.1"); got != 6 {
+		t.Errorf("its shared row is on row %d:\n%s", got, strings.Join(rows(c), "\n"))
+	}
+}
+
+func TestDropWhileScrolledBack(t *testing.T) {
+	c := newConOf(t, 40, 9, ntconsole.Options{LogMax: 40})
+	steps(c, 40, 0)
+	press(c, "ctrl+home")
+	for i := range 20 {
+		c.Feed.Add(Info{Title: fmt.Sprint("new ", i)})
+	}
+	got := rows(c)
+	if !strings.Contains(got[0], "step 20") || !strings.Contains(got[6], "step 26") || got[7] != moreBelow {
+		t.Errorf("the oldest page left is not shown:\n%s", strings.Join(got, "\n"))
+	}
+	// Cleared, the view follows what comes next.
+	c.Clear()
+	steps(c, 20, 0)
+	wantFollowing(t, c, true)
+}

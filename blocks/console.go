@@ -43,12 +43,14 @@ type Console struct {
 	detail   Detail
 	w, h     int // the cells inside the frame, from SetSize; 0 until known
 	cache    rowCache
+	pos      position // where the view is scrolled to
 
 	frames [4]*drawn // the last Screens returned, the newest at frame
 	frame  int
 
 	passing bool // the Model has a key, and may run a command
-	echoes  int  // Feed.echoes when that was last looked at
+	entered bool // it does run one
+	echoes  int  // Feed.echoes when the Model was given the key
 }
 
 // drawn is a Screen that was returned: rows[i] is what s.Log[i] shows.
@@ -100,6 +102,7 @@ func (c *Console) sized() bool { return c.w > 0 && c.h > 0 }
 func (c *Console) Clear() {
 	c.Log.Clear()
 	c.Feed.clear()
+	c.pos = position{}
 }
 
 // Detail returns the level of detail, for a program that saves it.
@@ -146,11 +149,18 @@ func (c *Console) IsOpen(b *Block) bool {
 func (c *Console) begin() view {
 	pending := c.Log.Pending()
 	c.Feed.mu.Lock()
-	if c.passing && c.Feed.echoes != c.echoes {
-		// A line was entered: this may be its command calling.
-		c.echoes = c.Feed.echoes
-	}
+	c.notice()
 	return c.view(pending)
+}
+
+// notice looks for a line entered while the Model has a key: whoever calls may
+// be its command. From here on the view follows, unless the command scrolls
+// it. The caller holds Feed.mu.
+func (c *Console) notice() {
+	if c.passing && !c.entered && c.Feed.echoes != c.echoes {
+		c.entered = true
+		c.pos = position{}
+	}
 }
 
 // view is what is shown. The caller holds Feed.mu.
@@ -168,7 +178,7 @@ func (c *Console) Update(k ntconsole.Key) (handled bool) {
 		c.SetDetail(c.detail.nextDetail())
 		return true
 	}
-	return c.pass(k)
+	return c.scrollKeys(k) || c.pass(k)
 }
 
 // pass gives k to the Model.
@@ -180,7 +190,7 @@ func (c *Console) pass(k ntconsole.Key) (handled bool) {
 	handled = c.Model.Update(k)
 	c.begin()
 	c.Feed.mu.Unlock()
-	c.passing = false
+	c.passing, c.entered = false, false
 	return handled
 }
 
@@ -195,9 +205,14 @@ func (c *Console) Screen() ntconsole.Screen {
 	room := c.room(s)
 	v := c.begin()
 	defer c.Feed.mu.Unlock()
+	c.fit(v, room)
+	if c.pos.back {
+		s.Following = false
+		room-- // the marker
+	}
 	var rows []row
-	if p, ok := v.last(); ok {
-		rows = v.above(p, v.count(p)-1, room)
+	if _, r, _, ok := c.window(v, room); ok {
+		rows = v.above(r.p, r.i, room)
 	}
 	s.Log = make([]ntconsole.Line, len(rows))
 	for i, r := range rows {
