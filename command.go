@@ -25,6 +25,8 @@ type Ctx struct {
 	goFn func(func(io.Writer))
 	// copyFn is set by the Model to take Copy requests.
 	copyFn func(string)
+	// askFn is set by the Model to take Ask's questions.
+	askFn func(Question)
 	// remote is set while Model.Run runs a line.
 	remote bool
 }
@@ -42,6 +44,21 @@ func (c *Ctx) Remote() bool { return c != nil && c.remote }
 func (c *Ctx) Copy(text string) {
 	if c != nil && c.copyFn != nil {
 		c.copyFn(text)
+	}
+}
+
+// Ask is [Model.Ask], for a command's Run: it asks q, after any questions
+// already waiting, and returns at once. What is to happen after the answer goes
+// in q.Done, which may still write to Out and Err. Without a Model nobody can
+// answer, and Done is called with "" at once, its error ignored. Call Ask on the
+// UI goroutine, not from a function given to [Ctx.Go].
+func (c *Ctx) Ask(q Question) {
+	if c != nil && c.askFn != nil {
+		c.askFn(q)
+		return
+	}
+	if q.Done != nil && (q.Live == nil || q.Live()) {
+		_ = q.Done("")
 	}
 }
 

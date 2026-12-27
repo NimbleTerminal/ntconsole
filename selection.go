@@ -220,7 +220,8 @@ func rowEnd(s Screen, rows []logRow, i int) selSpan {
 // event (see [Model.DragPastEdge] for a pointer held still there). A release with text selected requests a copy of it (see
 // [Model.TakeCopy]); the selection stays drawn until the next press, esc, or
 // [Model.ClearSelection]. A press elsewhere in the area (the prompt, the
-// frame) clears the selection. The wheel scrolls the log.
+// frame) clears the selection. The wheel scrolls the log, or a question that
+// does not fit.
 //
 // The selection covers the log's lines only, not the prompt.
 func (m *Model) Mouse(ev Mouse, s Screen, w, h int, f *Frame) bool {
@@ -234,10 +235,12 @@ func (m *Model) Mouse(ev Mouse, s Screen, w, h int, f *Frame) bool {
 		if ev.X < 0 || ev.Y < 0 || ev.X >= w || ev.Y >= h {
 			return false
 		}
+		delta := wheelStep
 		if ev.Action == MouseWheelUp {
-			m.scrollRows(s, iw, ih, -wheelStep)
-		} else {
-			m.scrollRows(s, iw, ih, wheelStep)
+			delta = -wheelStep
+		}
+		if !m.scrollQuestion(func(int) int { return delta }) {
+			m.scrollRows(s, iw, ih, delta)
 		}
 		return true
 	case MousePress:

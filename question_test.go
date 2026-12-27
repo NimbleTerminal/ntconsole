@@ -1,0 +1,994 @@
+// Copyright (c) 2026 Neomantra Corp.
+
+package ntconsole
+
+import (
+	"errors"
+	"fmt"
+	"reflect"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+)
+
+// asker is a Model with a clock the test moves. got is what Done was given.
+type asker struct {
+	*Model
+	w, h  int
+	frame *Frame
+	now   time.Time
+	got   []string
+}
+
+func newAsker(t *testing.T, w, h int, f *Frame) *asker {
+	t.Helper()
+	a := &asker{w: w, h: h, frame: f, now: t0}
+	m, err := New(Options{
+		Prompt: "> ", Slash: true,
+		Reserved: Actions{{ID: "quit", Keys: []string{"ctrl+x"}}},
+		Now:      func() time.Time { return a.now },
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	a.Model = m
+	a.SetSize(w, h, f)
+	return a
+}
+
+// ask asks with the default answers.
+func (a *asker) ask(text, body string) { a.Ask(a.question(text, body)) }
+
+func (a *asker) question(text, body string) Question {
+	return Question{Text: text, Body: body, Done: func(answer string) error {
+		a.got = append(a.got, answer)
+		return nil
+	}}
+}
+
+// draw returns the rows of a frame.
+func (a *asker) draw() []string {
+	var rows []string
+	for _, l := range LayoutFramed(a.Screen(), a.w, a.h, a.frame) {
+		rows = append(rows, l.Text())
+	}
+	return rows
+}
+
+func (a *asker) wait(ms int) { a.now = a.now.Add(time.Duration(ms) * time.Millisecond) }
+
+// ready draws the question and lets its 400 ms pass.
+func (a *asker) ready() {
+	a.draw()
+	a.wait(400)
+}
+
+func (a *asker) typed(s string) bool {
+	var used bool
+	for _, r := range s {
+		used = a.Update(Key{Code: r, Text: string(r)})
+	}
+	return used
+}
+
+func (a *asker) wantGot(t *testing.T, what string, want ...string) {
+	t.Helper()
+	if !slices.Equal(a.got, want) {
+		t.Fatalf("%s: got %q, want %q", what, a.got, want)
+	}
+}
+
+// wantAsking fails unless text is the question showing; "" is none.
+func (a *asker) wantAsking(t *testing.T, what, want string) {
+	t.Helper()
+	if text, ok := a.Asking(); text != want || ok != (want != "") {
+		t.Fatalf("%s: asking %q, %v; want %q", what, text, ok, want)
+	}
+}
+
+// logged is the log as "kind:text".
+func (a *asker) logged() []string {
+	var out []string
+	for _, e := range a.Log.Entries() {
+		out = append(out, e.Kind.String()+":"+e.Text)
+	}
+	return out
+}
+
+// It can be answered from the moment its last row has been drawn, and not before.
+func TestNoAnswerUntilAllOfItWasDrawn(t *testing.T) {
+	long := strings.Repeat("some words ", 90) + "END"
+	files := strings.Repeat("a file\n", 40) + "END"
+	for _, size := range [][2]int{{80, 24}, {80, 6}, {40, 8}, {12, 5}} {
+		for _, f := range []*Frame{nil, {}} {
+			for _, q := range [][2]string{{"Delete it? END", ""}, {long, ""}, {"Delete?", files}} {
+				for name, meanwhile := range map[string]func(a *asker, i int){
+					"nothing": func(*asker, int) {},
+					"output":  func(a *asker, i int) { a.Log.Add(KindOutput, fmt.Sprint("line ", i)) },
+					"cleared": func(a *asker, _ int) { a.Run("/clear") },
+					"resized": func(a *asker, i int) { a.h = size[1] + i%2; a.SetSize(a.w, a.h, f) },
+					"narrowed": func(a *asker, i int) { // a few times: each goes back to its start
+						if i < 4 {
+							a.w = size[0] - i%2
+							a.SetSize(a.w, a.h, f)
+						}
+					},
+				} {
+					a := newAsker(t, size[0], size[1], f)
+					a.ask(q[0], q[1])
+					seen := false
+					for i := 0; len(a.got) == 0; i++ {
+						if i == 500 {
+							t.Fatalf("%v %s: it can never be answered", size, name)
+						}
+						seen = seen || strings.Contains(strings.Join(a.draw(), "\n"), "END")
+						a.wait(500)
+						a.Update(Key{Code: 'y', Text: "y"})
+						if answered := len(a.got) > 0; answered != seen {
+							t.Fatalf("%v %s, step %d: answered %v, its end drawn %v", size, name, i, answered, seen)
+						}
+						meanwhile(a, i)
+						a.Update(Key{Code: KeyDown, Mod: ModShift})
+					}
+				}
+			}
+		}
+	}
+}
+
+func TestEarlyKeysDoNotAnswer(t *testing.T) {
+	y := Key{Code: 'y', Text: "y"}
+	a := newAsker(t, 40, 8, nil)
+	a.ask("Delete?", "")
+	a.draw()
+	for range 20 { // a key held down, in a terminal that does not say so
+		a.wait(30)
+		a.Update(y)
+	}
+	a.wait(399)
+	a.Update(y)
+	a.wait(200)
+	a.Update(Key{Code: KeyPgUp}) // scrolling does not start the time again
+	a.wait(200)
+	a.Update(Key{Code: 'y', Text: "y", Repeat: true})
+	if len(a.got) != 0 {
+		t.Fatalf("answered %q too soon", a.got)
+	}
+	a.Update(y)
+	if !slices.Equal(a.got, []string{"yes"}) {
+		t.Fatalf("got %q", a.got)
+	}
+}
+
+// Keys that are not for the question do not start its time again.
+func TestKeysThatAreNotForTheQuestion(t *testing.T) {
+	a := newAsker(t, 40, 8, nil)
+	a.Log.Add(KindOutput, "some text")
+	a.ask("Delete?", "")
+	drag := func() {
+		t.Helper()
+		for _, ev := range []Mouse{{Action: MousePress, X: 0, Y: 5}, {Action: MouseDrag, X: 3, Y: 5}} {
+			ev.Time = a.now
+			a.Mouse(ev, a.Screen(), a.w, a.h, nil)
+		}
+		if !a.HasSelection() {
+			t.Fatal("nothing is selected")
+		}
+	}
+	a.draw()
+	a.wait(300)
+	a.Update(Key{Code: 'x', Mod: ModCtrl}) // reserved
+	drag()
+	a.Update(Key{Code: KeyEsc})
+	drag()
+	a.Update(Key{Code: 'c', Mod: ModCtrl})
+	a.Update(Key{Code: KeyDown, Mod: ModShift})
+	a.wait(100)
+	a.typed("y")
+	a.wantGot(t, "400 ms after the first frame", "yes")
+}
+
+func TestAskKeys(t *testing.T) {
+	esc, ctrlC := Key{Code: KeyEsc}, Key{Code: 'c', Mod: ModCtrl}
+	small := Actions{{ID: "small", Keys: []string{"a"}}, {ID: "big", Keys: []string{"A"}}}
+	const nothing = "nothing"
+	for _, c := range []struct {
+		name    string
+		answers Actions
+		key     Key
+		want    string
+	}{
+		{"y", nil, Key{Code: 'y', Text: "y"}, "yes"},
+		{"Y", nil, Key{Code: 'Y', Text: "Y"}, "yes"},
+		{"shift+y", nil, Key{Code: 'y', Mod: ModShift}, "yes"},
+		{"shift+y with its text", nil, Key{Code: 'y', Text: "Y", Mod: ModShift}, "yes"},
+		{"n", nil, Key{Code: 'n', Text: "n"}, "no"},
+		{"esc", nil, esc, "no"},
+		{"ctrl+c", nil, ctrlC, ""},
+		{"enter", nil, Key{Code: KeyEnter}, nothing},
+		{"space", nil, Key{Code: ' ', Text: " "}, nothing},
+		{"tab", nil, Key{Code: KeyTab}, nothing},
+		{"up", nil, Key{Code: KeyUp}, nothing},
+		{"x", nil, Key{Code: 'x', Text: "x"}, nothing},
+		{"alt+y", nil, Key{Code: 'y', Mod: ModAlt}, nothing},
+		{"ctrl+y", nil, Key{Code: 'y', Mod: ModCtrl}, nothing},
+		{"a paste", nil, Key{Text: "y", Paste: true}, nothing},
+		{"several characters at once", nil, Key{Code: 'y', Text: "yes, all"}, nothing},
+		{"y repeating", nil, Key{Code: 'y', Text: "y", Repeat: true}, nothing},
+		{"esc repeating", nil, Key{Code: KeyEsc, Repeat: true}, nothing},
+		{"ctrl+c repeating", nil, Key{Code: 'c', Mod: ModCtrl, Repeat: true}, nothing},
+		{"a, both its own", small, Key{Code: 'a', Text: "a"}, "small"},
+		{"A, both its own", small, Key{Code: 'A', Text: "A"}, "big"},
+		{"shift+a, both its own", small, Key{Code: 'a', Mod: ModShift}, "big"},
+		{"esc, no answer's", small, esc, ""},
+		{"enter, an answer's", Actions{{ID: "go", Keys: []string{"enter"}}}, Key{Code: KeyEnter}, "go"},
+		{"esc, no answers", Actions{}, esc, ""},
+	} {
+		a := newAsker(t, 40, 8, nil)
+		q := a.question("Delete?", "")
+		q.Answers = c.answers
+		a.Ask(q)
+		a.ready()
+		if !a.Update(c.key) {
+			t.Errorf("%s was returned to the program", c.name)
+		}
+		if c.want == nothing {
+			a.wantGot(t, c.name)
+			a.wantAsking(t, c.name, "Delete?")
+			if len(a.logged()) > 0 || a.Editor.Value() != "" {
+				t.Errorf("%s: logged %q, typed %q", c.name, a.logged(), a.Editor.Value())
+			}
+			continue
+		}
+		a.wantGot(t, c.name, c.want)
+		a.wantAsking(t, c.name, "")
+	}
+
+	a := newAsker(t, 40, 8, nil)
+	a.ask("Delete?", "")
+	a.ready()
+	if a.Update(Key{Code: 'x', Mod: ModCtrl}) {
+		t.Error("a reserved key was not returned to the program")
+	}
+	a.wantAsking(t, "a reserved key", "Delete?")
+}
+
+// Esc does not wait for the end of a long question, but it does for the time.
+func TestAskEscBeforeTheEnd(t *testing.T) {
+	a := newAsker(t, 40, 8, nil)
+	a.ask("Delete?", strings.Repeat("a file\n", 40))
+	a.draw()
+	a.wait(399)
+	a.Update(Key{Code: KeyEsc})
+	a.wantGot(t, "too soon")
+	a.wait(400)
+	a.typed("yn")
+	a.wantGot(t, "before its end")
+	a.Update(Key{Code: KeyEsc})
+	a.wantGot(t, "esc", "no")
+}
+
+func TestAskSelectionFirst(t *testing.T) {
+	a := newAsker(t, 40, 10, nil)
+	a.Log.Add(KindOutput, "one two\nthree four")
+	a.ask("Delete?", "a.txt\nb.txt")
+	a.ready()
+	drag := func() {
+		t.Helper()
+		y := slices.Index(a.draw(), "three four")
+		if y < 0 {
+			t.Fatalf("the log does not show: %q", a.draw())
+		}
+		for _, ev := range []Mouse{{Action: MousePress, X: 0, Y: y}, {Action: MouseDrag, X: 4, Y: y}} {
+			a.wait(1000)
+			ev.Time = a.now
+			a.Mouse(ev, a.Screen(), a.w, a.h, nil)
+		}
+		if text, _ := a.Selection(); text != "three" {
+			t.Fatalf("selected %q", text)
+		}
+	}
+	drag()
+	a.Update(Key{Code: KeyEsc})
+	if a.HasSelection() {
+		t.Error("esc left the selection")
+	}
+	a.wantAsking(t, "esc", "Delete?")
+	drag()
+	a.Update(Key{Code: 'c', Mod: ModCtrl})
+	if text, ok := a.TakeCopy(); a.HasSelection() || !ok || text != "three" {
+		t.Errorf("ctrl+c copied %q, %v", text, ok)
+	}
+	a.wantAsking(t, "ctrl+c", "Delete?")
+	a.wantGot(t, "both")
+}
+
+func TestDisabledAnswer(t *testing.T) {
+	a := newAsker(t, 60, 8, nil)
+	q := a.question("Delete?", "")
+	q.Answers = Actions{
+		{ID: "yes", Keys: []string{"y"}, Label: "yes"},
+		{ID: "always", Keys: []string{"a", "esc"}, Label: "always", Disabled: "not now"},
+		{ID: "never", Label: "it has no key"},
+	}
+	a.Ask(q)
+	a.ready()
+	if got := a.Screen().Prompt.Text(); got != "y yes " {
+		t.Errorf("the prompt's row is %q", got)
+	}
+	a.typed("a")
+	a.wantGot(t, "a")
+	a.Update(Key{Code: KeyEsc}) // the answer that has it is not offered
+	a.wantGot(t, "esc", "")
+}
+
+func TestUndrawnQuestion(t *testing.T) {
+	for name, make := range map[string]func() *asker{
+		"never drawn": func() *asker {
+			a := newAsker(t, 40, 8, nil)
+			a.ask("Delete?", "")
+			return a
+		},
+		"without SetSize": func() *asker {
+			a := newAsker(t, 0, 0, nil)
+			a.w, a.h = 40, 8
+			a.ask("Delete?", "")
+			a.draw()
+			a.wait(1000)
+			a.draw()
+			return a
+		},
+		"one row high": func() *asker {
+			a := newAsker(t, 40, 1, nil)
+			a.ask("Delete?", "")
+			a.draw()
+			a.wait(1000)
+			a.draw()
+			return a
+		},
+		"too narrow for a character of it": func() *asker {
+			a := newAsker(t, 1, 8, nil)
+			a.ask("Delete?", "日本")
+			a.draw()
+			a.wait(1000)
+			a.draw()
+			return a
+		},
+	} {
+		a := make()
+		a.wait(3600_000)
+		for _, k := range []Key{{Code: 'y', Text: "y"}, {Code: 'n', Text: "n"}, {Code: KeyEsc}, {Code: KeyEnter}} {
+			if !a.Update(k) {
+				t.Errorf("%s: %v was returned to the program", name, k)
+			}
+		}
+		a.wantGot(t, name)
+		a.wantAsking(t, name, "Delete?")
+		a.Update(Key{Code: 'c', Mod: ModCtrl})
+		a.wantGot(t, name+", ctrl+c", "")
+		a.wantAsking(t, name+", ctrl+c", "")
+	}
+}
+
+func TestPopup(t *testing.T) {
+	want := func(what string, a *asker, rows int, scrolls bool) {
+		t.Helper()
+		if r, s := a.Popup(); r != rows || s != scrolls {
+			t.Errorf("%s: %d, %v; want %d, %v", what, r, s, rows, scrolls)
+		}
+	}
+	a := newAsker(t, 40, 8, nil)
+	want("nothing", a, 0, false)
+	a.typed("/")
+	s := a.Screen()
+	title, list := listRegion(s, 40, 7)
+	if title == nil || len(list) == 0 {
+		t.Fatal("the menu is not open")
+	}
+	want("the menu", a, len(list)+1, false)
+
+	a = newAsker(t, 40, 8, nil)
+	a.ask("Delete?", "")
+	want("a short question", a, 1, false)
+	a.wait(500)
+	a.draw()
+	a.typed("y")
+	a.wantGot(t, "Popup counted as showing it")
+
+	a = newAsker(t, 40, 8, nil)
+	a.ask("Delete?", strings.Repeat("a file\n", 40))
+	want("a long question", a, 7, true)
+	a.SetSize(0, 0, nil)
+	want("no size", a, 0, false)
+}
+
+func TestAskRow(t *testing.T) {
+	const waiting, below = "1 waiting · ", "pgdown 12 more · "
+	const answers = "y yes · n no "
+	files := strings.TrimSuffix(strings.Repeat("a file\n", 18), "\n") // 19 rows with the text, 12 more than fit
+	for _, c := range []struct {
+		name, body string
+		w, h       int
+		another    bool
+		want       string
+	}{
+		{"all of it shows", "", 60, 8, false, answers},
+		{"12 rows are below", files, 60, 8, false, below + answers},
+		{"one more waits", "", 60, 8, true, waiting + answers},
+		{"both", files, 60, 8, true, waiting + below + answers},
+		{"no row of it fits", "", 60, 1, false, "no room to show it · " + answers},
+		{"SetSize was not called", "", 0, 0, false, "no size: call SetSize · " + answers},
+	} {
+		a := newAsker(t, c.w, c.h, nil)
+		a.ask("Delete?", c.body)
+		if c.another {
+			a.ask("And this?", "")
+		}
+		s := a.Screen()
+		if got := s.Prompt.Text(); got != c.want || s.Cursor != len(got) {
+			t.Errorf("%s: %q with the cursor at %d, want %q", c.name, got, s.Cursor, c.want)
+		}
+	}
+
+	roles := func(s Screen) map[string]Role {
+		m := map[string]Role{}
+		for _, sp := range s.Prompt {
+			m[strings.TrimSpace(sp.Text)] = sp.Role
+		}
+		return m
+	}
+	a := newAsker(t, 60, 8, nil)
+	a.ask("Delete?", "")
+	for _, at := range []int{0, 399} {
+		a.wait(at)
+		for _, sp := range a.Screen().Prompt {
+			if sp.Role != RoleMuted {
+				t.Errorf("after %d ms %q is in role %d", at, sp.Text, sp.Role)
+			}
+		}
+	}
+	a.wait(1)
+	if r := roles(a.Screen()); r["y"] != RoleAccent || r["yes"] != RoleNormal || r["n"] != RoleAccent || r["no"] != RoleNormal {
+		t.Errorf("after 400 ms the roles are %v", r)
+	}
+	// The frame that shows the end shows the answers open.
+	a = newAsker(t, 60, 8, nil)
+	a.ask("Delete?", files)
+	a.ready()
+	if r := roles(a.Screen()); r["y"] != RoleMuted {
+		t.Errorf("before its end the roles are %v", r)
+	}
+	a.Update(Key{Code: KeyEnd, Mod: ModCtrl})
+	if r := roles(a.Screen()); r["y"] != RoleAccent {
+		t.Errorf("at its end the roles are %v", r)
+	}
+	// They stay open in a console too low to show it again.
+	a.SetSize(60, 1, nil)
+	if s := a.Screen(); s.Prompt.Text() != "no room to show it · "+answers || roles(s)["y"] != RoleAccent {
+		t.Errorf("made low, the row is %v", s.Prompt)
+	}
+	if s := a.Screen(); s.Question[0][0].Role != RoleAccent || s.Question[1][0].Role != RoleNormal {
+		t.Errorf("the text is in role %d and the body in %d", s.Question[0][0].Role, s.Question[1][0].Role)
+	}
+}
+
+func TestAskScrolls(t *testing.T) {
+	a := newAsker(t, 20, 6, nil)
+	a.Log.Add(KindOutput, strings.Join(numberedLines(30), "\n"))
+	var files []string
+	for i := range 11 {
+		files = append(files, fmt.Sprint("file ", i+1))
+	}
+	a.ask("Delete?", strings.Join(files, "\n"))
+	// Scrolled before a frame has shown it, it still opens at its start.
+	a.Update(Key{Code: KeyPgDown})
+	first := func() string { return a.draw()[0] }
+	want := func(what, row string) {
+		t.Helper()
+		if got := first(); got != row {
+			t.Errorf("%s: the first row is %q, want %q", what, got, row)
+		}
+		if _, following := a.Log.Lines(); !following {
+			t.Errorf("%s: the log scrolled", what)
+		}
+	}
+	wheel := func(act MouseAction) {
+		t.Helper()
+		if !a.Mouse(Mouse{Action: act, X: 3, Y: 3}, a.Screen(), a.w, a.h, nil) {
+			t.Error("the wheel was not used")
+		}
+	}
+	want("opened", "Delete?")
+	for _, c := range []struct {
+		name string
+		do   func()
+		row  string
+	}{
+		{"pgdown", func() { mPress(a.Model, KeyPgDown, 0) }, "file 4"}, // 5 rows show, so a page is 4
+		{"pgdown repeating", func() { a.Update(Key{Code: KeyPgDown, Repeat: true}) }, "file 7"},
+		{"pgdown at its end", func() { mPress(a.Model, KeyPgDown, 0) }, "file 7"},
+		{"pgup", func() { mPress(a.Model, KeyPgUp, 0) }, "file 3"},
+		{"shift+down", func() { mPress(a.Model, KeyDown, ModShift) }, "file 4"},
+		{"shift+up", func() { mPress(a.Model, KeyUp, ModShift) }, "file 3"},
+		{"ctrl+end", func() { mPress(a.Model, KeyEnd, ModCtrl) }, "file 7"},
+		{"the wheel, up", func() { wheel(MouseWheelUp) }, "file 4"},
+		{"the wheel, down", func() { wheel(MouseWheelDown) }, "file 7"},
+		{"ctrl+home", func() { mPress(a.Model, KeyHome, ModCtrl) }, "Delete?"},
+	} {
+		c.do()
+		want(c.name, c.row)
+	}
+	mPress(a.Model, KeyDown, ModShift)
+	a.h = 8
+	a.SetSize(a.w, a.h, nil)
+	want("higher", "file 1")
+	a.w = 19
+	a.SetSize(a.w, a.h, nil)
+	want("narrower", "Delete?")
+	a.w, a.h = 20, 6
+	a.SetSize(a.w, a.h, nil)
+	a.wantGot(t, "scrolling")
+
+	// One that fits leaves the scrolling to the log.
+	a.wait(400)
+	a.typed("y")
+	a.ask("Delete?", "")
+	a.draw()
+	mPress(a.Model, KeyPgUp, 0)
+	if _, following := a.Log.Lines(); following {
+		t.Error("pgup did not scroll the log")
+	}
+	mPress(a.Model, KeyEnd, ModCtrl)
+	wheel(MouseWheelUp)
+	if _, following := a.Log.Lines(); following {
+		t.Error("the wheel did not scroll the log")
+	}
+	// The log's page leaves out the question's row, the marker's and one more.
+	mPress(a.Model, KeyEnd, ModCtrl)
+	mPress(a.Model, KeyPgUp, 0)
+	if rows := a.draw(); rows[2] != "line 26" || rows[3] != moreBelow || rows[4] != "Delete?" {
+		t.Errorf("a page up shows %q", rows)
+	}
+
+	for w := 5; w <= 80; w++ {
+		a := newAsker(t, w, 9, nil)
+		a.ask("Delete the level \"Two Rooms\" and 日本語?", strings.Join(files, "\n")+" "+strings.Repeat("long ", 30)+strings.Repeat("x", 90))
+		a.ask("And this?", "")
+		for range 2 {
+			rows := LayoutFramed(a.Screen(), w, 9, nil)
+			checkRows(t, rows, w, 9)
+			if got := strings.TrimRight(rows[8].Text(), " "); !strings.HasSuffix(got, "no") {
+				t.Errorf("at width %d the last row is %q", w, got)
+			}
+			mPress(a.Model, KeyPgDown, 0)
+		}
+	}
+}
+
+// The rows kept between frames are what the layout makes of the lines, also at
+// another width, and a program that changes what it is given changes only that.
+func TestAskKeepsItsRows(t *testing.T) {
+	a := newAsker(t, 20, 6, nil)
+	a.ask("Delete the level \"Two Rooms\"?", "日本語 and some more words\n\nlast")
+	before := a.draw()
+	for w := range 40 {
+		s := a.Screen()
+		if s.questionKept == nil {
+			t.Fatal("no rows are kept")
+		}
+		kept := Layout(s, w, 30)
+		s.questionKept = nil
+		if fresh := Layout(s, w, 30); !reflect.DeepEqual(kept, fresh) {
+			t.Errorf("at width %d the kept rows are %q, want %q", w, kept, fresh)
+		}
+	}
+	s := a.Screen()
+	s.Question[0][0].Text = "changed"
+	if rows := Layout(s, 20, 6); rows[0].Text() != "changed" {
+		t.Errorf("a changed line is drawn as %q", rows[0].Text())
+	}
+	for _, l := range Layout(a.Screen(), 20, 6) {
+		for i := range l {
+			l[i].Text = "changed"
+		}
+	}
+	if after := a.draw(); !slices.Equal(after, before) {
+		t.Errorf("then drawn %q, and before %q", after, before)
+	}
+}
+
+func TestAskQueue(t *testing.T) {
+	a := newAsker(t, 40, 8, nil)
+	var order []string
+	ask := func(text string, done func()) {
+		a.Ask(Question{Text: text, Done: func(answer string) error {
+			order = append(order, text+" "+answer)
+			if done != nil {
+				done()
+			}
+			return nil
+		}})
+	}
+	ask("one?", func() { ask("three?", nil) })
+	ask("two?", nil)
+	a.ready()
+	a.typed("yyy") // one press too many must not answer the next
+	a.wait(1000)
+	a.typed("y") // not drawn yet
+	a.wantAsking(t, "after the first", "two?")
+	a.draw()
+	a.wait(399)
+	a.typed("y") // too soon
+	a.wait(400)
+	a.typed("n")
+	a.wantAsking(t, "after the second", "three?")
+	a.ready()
+	a.typed("y")
+	a.wantAsking(t, "after the third", "")
+	if want := []string{"one? yes", "two? no", "three? yes"}; !slices.Equal(order, want) {
+		t.Errorf("answered %q, want %q", order, want)
+	}
+}
+
+func TestLive(t *testing.T) {
+	for _, when := range []string{"while it shows", "while it waits", "between the frame and the key"} {
+		a := newAsker(t, 40, 8, nil)
+		live := true
+		q := a.question("gone?", "")
+		q.Live = func() bool { return live }
+		if when == "while it waits" {
+			a.ask("first?", "")
+		}
+		a.Ask(q)
+		a.ask("next?", "")
+		a.ready()
+		live = false
+		switch when {
+		case "while it waits":
+			if got := a.Screen().Prompt.Text(); got != "1 waiting · y yes · n no " {
+				t.Errorf("%s: the row is %q", when, got)
+			}
+			a.typed("y")
+			a.wantGot(t, when, "yes")
+			a.got = nil
+			a.Log.Clear()
+		case "between the frame and the key":
+			a.typed("y")
+		}
+		a.wantGot(t, when)
+		if rows := a.draw(); rows[6] != "next?" || strings.TrimRight(rows[7], " ") != "y yes · n no" {
+			t.Errorf("%s: drawn %q", when, rows)
+		}
+		if got := a.logged(); len(got) > 0 {
+			t.Errorf("%s: logged %q", when, got)
+		}
+		live = true // too late: it has gone
+		a.wantAsking(t, when, "next?")
+	}
+}
+
+// A key pressed for a question that has gone since the frame is not for the
+// line being typed, or for the program, which may quit on ctrl+c.
+func TestLiveKeyForAGoneQuestion(t *testing.T) {
+	for _, k := range []Key{{Code: 'y', Text: "y"}, {Code: KeyEnter}, {Code: 'c', Mod: ModCtrl}} {
+		a := newAsker(t, 40, 8, nil)
+		a.typed("half")
+		live := true
+		q := a.question("gone?", "")
+		q.Live = func() bool { return live }
+		a.Ask(q)
+		a.ready()
+		live = false
+		if !a.Update(k) {
+			t.Errorf("%v was returned to the program", k)
+		}
+		if got := a.Editor.Value(); got != "half" || len(a.logged()) > 0 {
+			t.Errorf("%v: the line is %q and the log %q", k, got, a.logged())
+		}
+		if a.typed("x"); a.Editor.Value() != "halfx" {
+			t.Errorf("the key after %v was not typed: %q", k, a.Editor.Value())
+		}
+		a.wantGot(t, "gone")
+	}
+}
+
+func TestAskLog(t *testing.T) {
+	a := newAsker(t, 40, 8, nil)
+	a.Log.Add(KindOutput, strings.Join(numberedLines(30), "\n"))
+	a.Ask(Question{Text: "Delete?", Body: "secret", Done: func(string) error {
+		fmt.Fprintln(a.Ctx().Out, "deleting")
+		fmt.Fprint(a.Ctx().Err, "half a line")
+		return errors.New("it is locked")
+	}})
+	a.ready()
+	mPress(a.Model, KeyPgUp, 0)
+	a.typed("y")
+	want := []string{"info:Delete? yes", "output:deleting", "error:it is locked", "error:half a line"}
+	if got := a.logged()[30:]; !slices.Equal(got, want) {
+		t.Errorf("logged %q, want %q", got, want)
+	}
+	if !a.Screen().Following {
+		t.Error("the view is still scrolled back")
+	}
+
+	a.Log.Clear()
+	a.ask("Delete?", "secret")
+	mPress(a.Model, 'c', ModCtrl)
+	if got := a.logged(); !slices.Equal(got, []string{"info:Delete? no answer"}) {
+		t.Errorf("logged %q", got)
+	}
+}
+
+func TestAskText(t *testing.T) {
+	const s = "a\u202eb\U000E0041c\nd\x1b[31me"
+	a := newAsker(t, 40, 8, nil)
+	a.ask(s, "")
+	if got := a.draw()[6]; got != "abc de" {
+		t.Errorf("the text is drawn as %q", got)
+	}
+	a.wantAsking(t, "text", "abc de")
+	a.wait(400)
+	a.typed("y")
+	if got := a.logged(); !slices.Equal(got, []string{"info:abc de yes"}) {
+		t.Errorf("logged %q", got)
+	}
+
+	a.ask("Delete?", s)
+	if got := a.draw()[4:7]; !slices.Equal(got, []string{"Delete?", "abc", "de"}) {
+		t.Errorf("the body is drawn as %q", got)
+	}
+	a.Update(Key{Code: 'c', Mod: ModCtrl})
+
+	// Each of the characters that are dropped, and those beside them.
+	var drop strings.Builder
+	for _, r := range [][2]rune{{0x61C, 0x61C}, {0x200E, 0x200F}, {0x202A, 0x202E}, {0x2066, 0x2069}, {0xE0000, 0xE007F}} {
+		for c := r[0]; c <= r[1]; c++ {
+			drop.WriteRune(c)
+		}
+	}
+	q := a.question("<"+drop.String()+">", "<"+drop.String()+">\r\n\r\nlast\n")
+	q.Answers = Actions{{ID: "ok", Keys: []string{"o"}, Label: "o\u202ek\nthen"}}
+	a.Ask(q)
+	s2 := a.Screen()
+	var lines []string
+	for _, l := range s2.Question {
+		lines = append(lines, l.Text())
+	}
+	if want := []string{"<>", "<>", "", "last"}; !slices.Equal(lines, want) {
+		t.Errorf("the question's lines are %+q, want %q", lines, want)
+	}
+	if got := s2.Prompt.Text(); got != "o ok then " {
+		t.Errorf("the prompt's row is %+q", got)
+	}
+}
+
+func TestAskKeepsThePrompt(t *testing.T) {
+	for name, set := range map[string]func(a *asker){
+		"a half-typed line": func(a *asker) {
+			a.typed("half a line")
+			mPress(a.Model, KeyLeft, 0)
+			mPress(a.Model, KeyLeft, 0)
+		},
+		"the menu": func(a *asker) {
+			a.typed("/")
+			mPress(a.Model, KeyDown, 0)
+		},
+		"the completion list": func(a *asker) {
+			a.typed("/")
+			mPress(a.Model, KeyEsc, 0)
+			mPress(a.Model, KeyTab, 0)
+			mPress(a.Model, KeyTab, 0)
+			mPress(a.Model, KeyDown, 0)
+		},
+		"the search": func(a *asker) {
+			mSubmit(a.Model, "an earlier line")
+			mCtrl(a.Model, 'r')
+			a.typed("ear")
+		},
+	} {
+		a := newAsker(t, 40, 12, nil)
+		set(a)
+		before := a.Screen()
+		if name != "a half-typed line" && !a.Busy() {
+			t.Fatalf("%s is not open", name)
+		}
+		a.ask("Delete?", "")
+		a.draw()
+		s := a.Screen()
+		if s.List != nil || s.ListTitle != nil || s.Prompt.Text() != "y yes · n no " {
+			t.Errorf("%s shows over the question: %+v", name, s)
+		}
+		a.typed("x")
+		for _, k := range []rune{KeyTab, KeyUp, KeyEnter, KeyBackspace} {
+			mPress(a.Model, k, 0)
+		}
+		a.wait(400)
+		a.typed("y")
+		a.wantGot(t, name, "yes")
+		after := a.Screen()
+		for _, c := range []struct {
+			what     string
+			got, had any
+		}{
+			{"Prompt", after.Prompt, before.Prompt},
+			{"Cursor", after.Cursor, before.Cursor},
+			{"List", after.List, before.List},
+			{"ListTitle", after.ListTitle, before.ListTitle},
+		} {
+			if !reflect.DeepEqual(c.got, c.had) {
+				t.Errorf("%s: %s is %v, and was %v", name, c.what, c.got, c.had)
+			}
+		}
+	}
+}
+
+func TestAskBusy(t *testing.T) {
+	a := newAsker(t, 40, 8, nil)
+	if a.Busy() {
+		t.Error("busy with nothing")
+	}
+	a.ask("Delete?", "")
+	if !a.Busy() {
+		t.Error("not busy while a question shows")
+	}
+	a.ready()
+	a.typed("y")
+	if a.Busy() {
+		t.Error("still busy after the answer")
+	}
+}
+
+func TestRunWhileAsking(t *testing.T) {
+	a := newAsker(t, 40, 8, nil)
+	for _, c := range []Command{
+		{Name: "who", Run: func(ctx *Ctx, _ Invocation) error {
+			fmt.Fprintln(ctx.Out, "you")
+			return nil
+		}},
+		{Name: "drop", Run: func(ctx *Ctx, _ Invocation) error {
+			ctx.Ask(a.question("Drop it?", ""))
+			return nil
+		}},
+	} {
+		if err := a.Registry.Register(c); err != nil {
+			t.Fatal(err)
+		}
+	}
+	a.ask("Delete?", "")
+	a.ready()
+	a.Run("/who")
+	a.Run("/drop")
+	if got := a.logged(); !slices.Equal(got, []string{"remote:⇢ /who", "output:you", "remote:⇢ /drop"}) {
+		t.Errorf("logged %q", got)
+	}
+	a.wantAsking(t, "after the lines", "Delete?")
+	a.typed("y")
+	a.wantAsking(t, "after the answer", "Drop it?")
+	a.ready()
+	a.typed("n")
+	a.wantGot(t, "both", "yes", "no")
+}
+
+// Done may do anything a command may.
+func TestAskFromDone(t *testing.T) {
+	a := newAsker(t, 40, 8, nil)
+	a.Ask(Question{Text: "Delete?", Done: func(string) error {
+		a.w, a.h = 30, 6
+		a.SetSize(a.w, a.h, nil)
+		a.Run("/clear")
+		a.Run("/nope")
+		a.ask("Again?", "")
+		return nil
+	}})
+	a.ready()
+	a.typed("y")
+	if got := a.logged(); !slices.Equal(got, []string{`remote:⇢ /nope`, `error:unknown command "nope" — try /help`}) {
+		t.Errorf("logged %q", got)
+	}
+	if rows := a.draw(); len(rows) != 6 || rows[4] != "Again?" {
+		t.Errorf("drawn %q", rows)
+	}
+	a.wait(400)
+	a.typed("y")
+	a.wantGot(t, "the second", "yes")
+}
+
+func TestAskWakes(t *testing.T) {
+	m, err := New(Options{Prompt: "> "})
+	if err != nil {
+		t.Fatal(err)
+	}
+	m.SetSize(40, 8, nil)
+	m.Ask(Question{Text: "Delete?"})
+	select {
+	case <-m.Log.Changed():
+	default:
+	}
+	start := time.Now()
+	m.Screen()
+	select {
+	case <-m.Log.Changed():
+		if d := time.Since(start); d < 350*time.Millisecond {
+			t.Errorf("woken after %v", d)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("not woken")
+	}
+	if s := m.Screen(); s.Prompt[0].Role != RoleAccent {
+		t.Errorf("the answers are still closed: %v", s.Prompt)
+	}
+	mType(m, "y") // a nil Done
+	if _, ok := m.Asking(); ok {
+		t.Error("not answered")
+	}
+}
+
+// The timer runs only while a question that shows waits for its time.
+func TestAskStopsItsTimer(t *testing.T) {
+	for name, end := range map[string]func(a *asker, live *bool){
+		"dismissed": func(a *asker, _ *bool) { mCtrl(a.Model, 'c') },
+		"gone":      func(a *asker, live *bool) { *live = false; a.Busy() },
+	} {
+		a := newAsker(t, 40, 8, nil)
+		live := true
+		q := a.question("Delete?", "")
+		q.Live = func() bool { return live }
+		a.Ask(q)
+		if a.askWake != nil {
+			t.Errorf("%s: a timer runs before it shows", name)
+		}
+		a.draw()
+		if a.askWake == nil {
+			t.Fatalf("%s: no timer runs", name)
+		}
+		end(a, &live)
+		if a.askWake != nil {
+			t.Errorf("%s: the timer still runs", name)
+		}
+	}
+}
+
+func TestCtxAskWithoutModel(t *testing.T) {
+	for name, ctx := range map[string]*Ctx{"empty": {}, "nil": nil} {
+		var got []string
+		ctx.Ask(Question{Text: "Delete?", Done: func(answer string) error {
+			got = append(got, answer)
+			return errors.New("ignored")
+		}})
+		if !slices.Equal(got, []string{""}) {
+			t.Errorf("%s: Done was given %q", name, got)
+		}
+		ctx.Ask(Question{Text: "Delete?"})
+		ctx.Ask(Question{Text: "Delete?", Live: func() bool { return false }, Done: func(string) error {
+			t.Errorf("%s: Done was called for a question that has gone", name)
+			return nil
+		}})
+	}
+}
+
+// A frame of 120 cells by 40 with a question that carries a file of 64 KB, in
+// lines and all on one. It is not in bench_test.go because task bench compiles
+// that against older commits, which have no questions.
+func BenchmarkQuestion(b *testing.B) {
+	const words = "the gate to the north is open, and the one to the south is not; "
+	for _, bc := range []struct{ name, body string }{
+		{"lines", strings.Repeat(words+words[:15]+"\n", 64*1024/80)},
+		{"one-line", strings.Repeat(words, 64*1024/len(words))},
+	} {
+		b.Run(bc.name, func(b *testing.B) {
+			m, err := New(Options{Prompt: "> "})
+			if err != nil {
+				b.Fatal(err)
+			}
+			frame := &Frame{Title: "console"}
+			m.SetSize(120, 40, frame)
+			m.Ask(Question{Text: "Write this file?", Body: bc.body})
+			b.ReportAllocs()
+			for b.Loop() {
+				LayoutFramed(m.Screen(), 120, 40, frame)
+			}
+			m.Update(Key{Code: 'c', Mod: ModCtrl})
+		})
+	}
+}

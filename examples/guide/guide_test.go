@@ -37,8 +37,9 @@ type gameWorld struct {
 	said   string
 }
 
-func (w *gameWorld) say(s string)       { w.said = s }
-func (w *gameWorld) snapshot() []string { return []string{"north", "south"} }
+func (w *gameWorld) say(s string)        { w.said = s }
+func (w *gameWorld) delete(string) error { return nil }
+func (w *gameWorld) snapshot() []string  { return []string{"north", "south"} }
 
 func must(t *testing.T, err error) {
 	t.Helper()
@@ -216,6 +217,76 @@ func TestCommands(t *testing.T) {
 	}
 }
 
+func TestAsk(t *testing.T) {
+	world, now := &gameWorld{}, time.Unix(0, 0)
+	con, err := ntconsole.New(ntconsole.Options{Prompt: "> ", Slash: true, Now: func() time.Time { return now }})
+	must(t, err)
+	must(t, con.Registry.Register(ntconsole.Command{
+		Name: "delete",
+		Run: func(ctx *ntconsole.Ctx, inv ntconsole.Invocation) error {
+			name := inv.Arg(0)
+			ctx.Ask(ntconsole.Question{
+				Text: fmt.Sprintf("Delete the level %q?", name),
+				Done: func(answer string) error {
+					if answer != "yes" {
+						return nil
+					}
+					if err := world.delete(name); err != nil {
+						return err
+					}
+					fmt.Fprintln(ctx.Out, "deleted", name)
+					return nil
+				},
+			})
+			return nil
+		},
+	}))
+	enter(con, `/delete "Two Rooms"`)
+	typeText(con, "y") // before it is drawn, and without a size: not an answer
+	wantPage(t, "limits", "Until the console knows its size, only ctrl+c does anything")
+
+	g := &player{con: con}
+	if g.showQuestion(); !g.open {
+		t.Error("the console was not opened for the question")
+	}
+	con.SetSize(60, 3, nil)
+	var shown strings.Builder
+	for _, l := range ntconsole.Layout(con.Screen(), 60, 3) {
+		shown.WriteString(strings.TrimRight(l.Text(), " ") + "\n")
+	}
+	wantPage(t, "commands", "```\n"+shown.String()+"```")
+	now = now.Add(400 * time.Millisecond)
+	typeText(con, "y")
+	wantLast(t, con, ntconsole.KindOutput, "deleted Two Rooms")
+	wantPage(t, "commands", "```\n"+transcript(con)+"```")
+
+	hub := remote.NewHub(0)
+	events, stop := hub.Subscribe()
+	defer stop()
+	con.Ask(ntconsole.Question{Text: "Again?"})
+	reportState(con, hub, &teaconsole.Status{App: "game"}, false)
+	select {
+	case ev := <-events:
+		if ev.Ev != remote.EvState || !ev.Asking {
+			t.Errorf("the hub sent %+v", ev)
+		}
+	case <-time.After(5 * time.Second):
+		t.Error("the hub sent nothing")
+	}
+}
+
+func (g *player) showQuestion() {
+	if _, asking := g.con.Asking(); asking {
+		g.open = true
+	}
+}
+
+func reportState(con *ntconsole.Model, hub *remote.Hub, status *teaconsole.Status, busy bool) tea.Cmd {
+	_, asking := con.Asking()
+	hub.State(busy, asking, "")
+	return status.Update(busy, asking)
+}
+
 func TestMenu(t *testing.T) {
 	world := &gameWorld{speed: 8}
 	con := newConsole(t, world)
@@ -391,6 +462,7 @@ func TestHosting(t *testing.T) {
 
 	con.ClearSelection()
 	con.Update(ntconsole.Key{Code: 'a', Text: "a"})
+	con.Update(ntconsole.Key{Code: 'a', Text: "a", Repeat: true}) // still held down
 	con.Update(ntconsole.Key{Code: ntconsole.KeyBackspace})
 	con.Update(ntconsole.Key{Code: 'u', Mod: ntconsole.ModCtrl})
 	con.Update(ntconsole.Key{Text: "pasted text", Paste: true})

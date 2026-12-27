@@ -11,6 +11,8 @@ weight: 100
 - **The mouse selects from the log, not the prompt,** and a click does not move the cursor.
 - **Only the editing keys can be changed.** Those for history, completion and scrolling are fixed.
 - **`Int` and `Float` errors count arguments from 0.** The first argument is "argument 0". Return an error of your own where that would confuse people.
+- **A question needs `SetSize`.** Until the console knows its size, only ctrl+c does anything to one, and the prompt's row says why.
+- **A key that is held down can answer a question,** if it was pressed in the last moment before the question showed and the terminal does not report repeats. The first repeat comes about half a second later, and looks like a new press. Those after it come too quickly to answer.
 - **A copy may not arrive.** Some terminals refuse to let a program write the clipboard, and none say so.
 - **The image renderer draws one character to a cell.** An emoji or a wide or combined character shows its first part only, though the columns still line up. The terminal renderer handles them whole.
 - **TinyGo and `js/wasm` have no file store and no `remote`.** The rest of the core builds for both.

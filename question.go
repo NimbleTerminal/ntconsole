@@ -1,0 +1,379 @@
+// Copyright (c) 2026 Neomantra Corp.
+
+package ntconsole
+
+import (
+	"slices"
+	"strconv"
+	"strings"
+	"time"
+	"unicode/utf8"
+
+	"nimbleterminal.dev/ntconsole/internal/cells"
+)
+
+// askSettle is how long a question shows, with no key pressed, before a key
+// can answer it.
+const askSettle = 400 * time.Millisecond
+
+// Question is something to ask, answered with one key.
+//
+// Control sequences, control characters, text-direction characters and the
+// invisible tag characters (U+E0000 to U+E007F) are removed from what is shown,
+// so that a file's name cannot disguise what is asked.
+type Question struct {
+	// Text is what is asked, and what the log keeps. It wraps, and its line
+	// breaks become spaces.
+	Text string
+	// Body is more to read before answering, under Text: the files that
+	// would go, or all of a command. It keeps its line breaks. It is not
+	// logged.
+	Body string
+	// Answers are the choices. ID is what Done is given, Keys choose it, and
+	// Label is shown, or ID if it is empty. Nil means yes (y) and no (n or
+	// esc), with the IDs "yes" and "no". An answer that is disabled or has no
+	// keys is not offered.
+	Answers Actions
+	// Done is called with the ID of the answer, or "" when the question was
+	// dismissed. An error it returns is logged as a command's is. It runs in
+	// [Model.Update] and may do what a command may, such as ask again.
+	Done func(answer string) error
+	// Live, if set, says whether the question still wants an answer. The
+	// console calls it before drawing the question and before taking a key for
+	// it. Once it returns false the question goes away, and Done is not called.
+	// After a change that no key caused, call [Log.Wake] to have it looked at.
+	Live func() bool
+}
+
+// defaultAnswers are a question's when it has none of its own.
+var defaultAnswers = Actions{
+	{ID: "yes", Keys: []string{"y"}, Label: "yes"},
+	{ID: "no", Keys: []string{"n", "esc"}, Label: "no"},
+}
+
+// asked is a question in the queue, cleaned, and how far it has got.
+type asked struct {
+	lines   []string // Text, then the lines of Body
+	answers Actions  // those offered
+	done    func(answer string) error
+	live    func() bool
+
+	kept   *wrapped  // its rows at the last width drawn, nil before
+	top    int       // the first row shown, of one that does not fit
+	drawn  bool      // a row of it has been
+	ended  bool      // its last row has been
+	since  time.Time // when askSettle last started, once drawn
+	waited bool      // and it is over
+}
+
+func newAsked(q Question) *asked {
+	a := &asked{lines: []string{cleanText(cells.OneLine(q.Text))}, done: q.Done, live: q.Live}
+	if q.Body != "" {
+		body := strings.ReplaceAll(strings.ReplaceAll(q.Body, "\r\n", "\n"), "\r", "\n")
+		for _, l := range strings.Split(strings.TrimSuffix(body, "\n"), "\n") {
+			a.lines = append(a.lines, cleanText(l))
+		}
+	}
+	answers := q.Answers
+	if answers == nil {
+		answers = defaultAnswers
+	}
+	for _, c := range answers {
+		if c.Disabled != "" || len(c.Keys) == 0 {
+			continue
+		}
+		if c.Label == "" {
+			c.Label = c.ID
+		}
+		c.Label = cleanText(cells.OneLine(c.Label))
+		a.answers = append(a.answers, c)
+	}
+	return a
+}
+
+// cleanText is one line of text without what could disguise it.
+func cleanText(s string) string {
+	return strings.Map(func(r rune) rune {
+		switch {
+		case r == 0x061C, r == 0x200E, r == 0x200F, r >= 0x202A && r <= 0x202E, r >= 0x2066 && r <= 0x2069, // text direction
+			r >= 0xE0000 && r <= 0xE007F: // tags
+			return -1
+		}
+		return r
+	}, cells.Sanitize(s))
+}
+
+// text is what is asked, without the body.
+func (q *asked) text() string { return q.lines[0] }
+
+// screenLines are the question's lines for a Screen, which the host may change.
+func (q *asked) screenLines() []Line {
+	spans := make([]Span, len(q.lines))
+	lines := make([]Line, len(q.lines))
+	for i, l := range q.lines {
+		spans[i] = Span{Text: l, Role: RoleNormal}
+		lines[i] = spans[i : i+1 : i+1]
+	}
+	spans[0].Role = RoleAccent
+	return lines
+}
+
+// answer finds the answer that k gives. A capital letter counts as the small
+// one, unless an answer has the capital as a key of its own.
+func (q *asked) answer(k Key) (Action, bool) {
+	typed := printable(k)
+	if k.Text == "" && k.Mod&ModShift != 0 {
+		typed = strings.ToUpper(typed)
+	}
+	names := []string{typed, k.String(), strings.ToLower(typed)}
+	if utf8.RuneCountInString(typed) > 1 {
+		names = names[:1] // text that arrived at once, and not a key's name
+	}
+	for _, name := range names {
+		if name == "" {
+			continue
+		}
+		if a, ok := q.answers.Match(Key{Text: name}); ok {
+			return a, true
+		}
+	}
+	return Action{}, false
+}
+
+// Ask asks q, after any questions already waiting. The question shows above the
+// prompt, with its answers in the prompt's place, and takes the keys until it is
+// answered or dismissed; Ask itself returns at once. The line being typed comes
+// back after it.
+//
+// A key answers only once the last row of the question has been drawn and it has
+// shown for 400 ms with no key pressed. So the Model has to know its size: see
+// [Model.SetSize]. Ask belongs to the UI goroutine, as Update does.
+func (m *Model) Ask(q Question) { m.questions = append(m.questions, newAsked(q)) }
+
+// Asking returns the text of the question showing, if there is one. A program
+// can use it to open a hidden console, or to report that it waits for someone.
+func (m *Model) Asking() (text string, ok bool) {
+	if q := m.asking(); q != nil {
+		return q.text(), true
+	}
+	return "", false
+}
+
+// Popup returns how many rows a list, a menu or a question takes above the
+// prompt, at the size given to SetSize, and whether it takes the scrolling
+// keys. Unlike PromptScreen it is not for drawing, and so does not count as
+// showing the question.
+func (m *Model) Popup() (rows int, scrolls bool) {
+	if !m.sized() {
+		return 0, false
+	}
+	var s Screen
+	q := m.popup(&s)
+	title, list := listRegion(s, m.viewW, m.viewH-1)
+	rows = len(list)
+	if title != nil {
+		rows++
+	}
+	return rows, q != nil && m.rowsOf(q).scrolls()
+}
+
+// asking returns the question that shows, nil when there is none, after dropping
+// those that no longer want an answer, wherever in the queue they are.
+func (m *Model) asking() *asked {
+	for i := 0; i < len(m.questions); {
+		if q := m.questions[i]; q.live != nil && !q.live() {
+			m.drop(q)
+		} else {
+			i++
+		}
+	}
+	if len(m.questions) == 0 {
+		return nil
+	}
+	return m.questions[0]
+}
+
+// drop takes q out of the queue.
+func (m *Model) drop(q *asked) {
+	m.questions = slices.DeleteFunc(m.questions, func(p *asked) bool { return p == q })
+	if q.drawn { // only the first is, so the timer is q's
+		m.stopWake()
+	}
+}
+
+func (m *Model) stopWake() {
+	if m.askWake != nil {
+		m.askWake.Stop()
+		m.askWake = nil
+	}
+}
+
+func (m *Model) now() time.Time {
+	if m.opts.Now != nil {
+		return m.opts.Now()
+	}
+	return time.Now()
+}
+
+// startWait starts q's askSettle, again if it was running. At its end the program
+// is woken, to draw the answers as open.
+func (m *Model) startWait(q *asked) {
+	q.since = m.now()
+	m.stopWake()
+	m.askWake = time.AfterFunc(askSettle, m.Log.Wake)
+}
+
+// waitOver reports whether q's askSettle is over. Once it is, it stays so.
+func (m *Model) waitOver(q *asked) bool {
+	if q.drawn && !q.waited {
+		q.waited = m.now().Sub(q.since) >= askSettle
+	}
+	return q.waited
+}
+
+// wrap returns q's rows at the width given to SetSize.
+func (m *Model) wrap(q *asked) *wrapped {
+	if q.kept == nil || q.kept.w != m.viewW {
+		q.kept = wrapLines(q.screenLines(), m.viewW)
+	}
+	return q.kept
+}
+
+// askedRows is which rows of a question show: shown of all from top.
+type askedRows struct{ all, shown, top int }
+
+func (r askedRows) scrolls() bool { return r.all > r.shown }
+func (r askedRows) below() int    { return r.all - r.shown - r.top }
+
+// rowsOf is which rows of q the layout shows at the size given to SetSize: none
+// until it is.
+func (m *Model) rowsOf(q *asked) askedRows {
+	if !m.sized() {
+		return askedRows{}
+	}
+	all := len(m.wrap(q).rows)
+	top, n := questionWindow(all, q.top, m.viewH-1)
+	return askedRows{all, n, top}
+}
+
+// scrollQuestion scrolls the question that shows, if it does not fit, by what
+// delta returns for a page of it, and reports whether there is one. One that has
+// not been drawn stays at its start.
+func (m *Model) scrollQuestion(delta func(page int) int) bool {
+	q := m.asking()
+	if q == nil {
+		return false
+	}
+	r := m.rowsOf(q)
+	if !r.scrolls() {
+		return false
+	}
+	if q.drawn && r.shown > 0 {
+		q.top = max(0, min(r.top+delta(max(1, r.shown-1)), r.all-r.shown))
+	}
+	return true
+}
+
+// questionPrompt is the prompt's row while q shows in the frame being made,
+// which counts as drawing it.
+func (m *Model) questionPrompt(q *asked) Line {
+	r := m.rowsOf(q)
+	// In one column the layout leaves out the characters that take two.
+	fits := r.shown > 0 && m.viewW > 1
+	if fits {
+		if !q.drawn {
+			q.drawn = true
+			m.startWait(q)
+		}
+		if r.below() == 0 {
+			q.ended = true
+		}
+	}
+
+	open := q.ended && m.waitOver(q)
+	var l Line
+	add := func(text string, role Role) {
+		if !open {
+			role = RoleMuted
+		}
+		if text != "" {
+			l = append(l, Span{Text: text, Role: role})
+		}
+	}
+	sep := ""
+	note := func(text string) {
+		add(sep+text, RoleMuted)
+		sep = " · "
+	}
+	key := func(name, label string) {
+		add(sep, RoleMuted)
+		add(name, RoleAccent)
+		add(" "+label, RoleNormal)
+		sep = " · "
+	}
+	if n := len(m.questions) - 1; n > 0 {
+		note(strconv.Itoa(n) + " waiting")
+	}
+	switch {
+	case !m.sized():
+		note("no size: call SetSize")
+	case !fits:
+		note("no room to show it")
+	case r.below() > 0:
+		key(keyNames[KeyPgDown], strconv.Itoa(r.below())+" more")
+	}
+	for _, a := range q.answers {
+		key(cleanText(a.Keys[0]), a.Label)
+	}
+	add(" ", RoleNormal)
+	return l
+}
+
+// questionKey gives k to the question that shows, which takes every key, and
+// reports whether there is one.
+func (m *Model) questionKey(k Key) bool {
+	q := m.asking()
+	if m.shown != nil && m.shown != q {
+		m.shown = nil // it has gone since the frame, and k was meant for it
+		return true
+	}
+	if q == nil {
+		return false
+	}
+	if !k.Paste && !k.Repeat && k.Mod == ModCtrl && k.Code == 'c' {
+		m.answered(q, "", "no answer") // at any time, so that there is always a way out
+		return true
+	}
+	if m.scrollKeys(k) || !q.drawn {
+		return true
+	}
+	if !m.waitOver(q) {
+		m.startWait(q)
+		return true
+	}
+	if k.Paste || k.Repeat {
+		return true
+	}
+	esc := k.Mod == 0 && k.Code == KeyEsc
+	if a, ok := q.answer(k); ok && (esc || q.ended) {
+		m.answered(q, a.ID, a.Label)
+	} else if esc {
+		m.answered(q, "", "no answer")
+	}
+	return true
+}
+
+// answered ends q with the answer that has id, "" for none, logged as label.
+func (m *Model) answered(q *asked, id, label string) {
+	m.drop(q)
+	m.shown = nil
+	m.Log.follow()
+	m.Log.Add(KindInfo, q.text()+" "+label)
+	if q.done != nil {
+		if err := q.done(id); err != nil {
+			m.Log.Add(KindError, m.errorText(err))
+		}
+	}
+	m.out.flush()
+	m.errw.flush()
+}

@@ -120,6 +120,55 @@ Disabled: func() string {
 
 Running it then logs `resume is unavailable: the game is not paused`, and `/help` lists it with the reason.
 
+## Asking before doing it
+
+A command can ask first. `ctx.Ask` shows a question above the prompt, which one key answers:
+
+```go
+Run: func(ctx *ntconsole.Ctx, inv ntconsole.Invocation) error {
+	name := inv.Arg(0)
+	ctx.Ask(ntconsole.Question{
+		Text: fmt.Sprintf("Delete the level %q?", name),
+		Done: func(answer string) error {
+			if answer != "yes" {
+				return nil
+			}
+			if err := world.delete(name); err != nil {
+				return err
+			}
+			fmt.Fprintln(ctx.Out, "deleted", name)
+			return nil
+		},
+	})
+	return nil
+},
+```
+
+While it asks:
+
+```
+> /delete "Two Rooms"
+Delete the level "Two Rooms"?
+y yes · n no
+```
+
+and once `y` is pressed, the log has:
+
+```
+> /delete "Two Rooms"
+Delete the level "Two Rooms"? yes
+deleted Two Rooms
+```
+
+`Ask` returns at once, so what depends on the answer goes in `Done`. It is called where `Run` is, may do what `Run` may, and an error it returns is logged. Its argument is the ID of the answer, or `""` if the question was dismissed.
+
+- `Body` is more to read, shown under `Text`: the files that would go, say. It keeps its line breaks and is not logged.
+- `Answers` replaces yes and no. Each has an `ID` for `Done`, the `Keys` that choose it and a `Label`. One with `Disabled` set is not offered.
+- `Live` says whether the question still wants an answer. Once it returns false, the question goes away and `Done` is not called.
+- A question asked while another shows waits its turn. The program can ask too, with `con.Ask`.
+
+A key answers only after the whole question has been shown, so one that is too long for the console has to be scrolled to its end first. It also has to have been there for 400 ms with no key pressed, so that a key meant for something else does not answer it. The [keys]({{< relref "keys#questions" >}}) are the same in every program. What the program has to do is under [Questions]({{< relref "hosting#questions" >}}).
+
 ## Help
 
 `/help` lists the commands by `Group`, with each `Summary`. `/help NAME` shows a command's `Usage`, its aliases and its `Help`, or its `Summary` if it has no longer text. The `Usage` and `Summary` are also the heading of the [argument popup]({{< relref "menu#arguments" >}}), so they are worth writing.

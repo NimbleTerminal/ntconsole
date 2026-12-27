@@ -53,6 +53,22 @@ The keys below are fixed.
 
 Scrolled back, the view holds still while output arrives below it, and its last row says there is more. Entering a line returns to the newest output.
 
+## Questions
+
+While a [question]({{< relref "commands#asking-before-doing-it" >}}) shows, it has the keys:
+
+| Keys | Do |
+| --- | --- |
+| the key of an answer | answer, once all of the question has been shown; a capital counts as the small letter, unless it has an answer of its own |
+| esc | drop a selection; or else give the answer that has esc, or dismiss the question, read to its end or not |
+| ctrl+c | copy a selection; or else dismiss the question, at any time |
+| those for scrolling | scroll the question if it does not fit, or else the log |
+| any other, or a paste | nothing |
+
+But for ctrl+c and scrolling, a key pressed in the first 400 ms does nothing, and the 400 ms start again. The answers are faint until they can be given. A key that repeats because it is held down only scrolls, in a terminal that reports it.
+
+The line being typed comes back afterwards, with its menu, list or search.
+
 ## Mouse
 
 | Action | Does |
@@ -61,7 +77,7 @@ Scrolled back, the view holds still while output arrives below it, and its last 
 | double click | selects a word, including one like `maps/hall-2.txt` |
 | triple click | selects the whole line, however many rows it wraps onto |
 | release | copies the selection |
-| wheel | scrolls three rows |
+| wheel | scrolls three rows, of a question if one shows that does not fit |
 | esc, or a click on the prompt | drops the selection |
 
 A selection stays on its text through scrolling, resizing and new output.

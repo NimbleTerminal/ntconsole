@@ -3,6 +3,7 @@
 package ntconsole
 
 import (
+	"slices"
 	"strconv"
 
 	"nimbleterminal.dev/ntconsole/internal/cells"
@@ -193,13 +194,40 @@ func listCells(l Line, w int) []cell {
 	return append(row, nc...)
 }
 
-// questionRows returns all the rows of s.Question, wrapped to w cells.
-func questionRows(s Screen, w int) [][]cell {
-	var rows [][]cell
-	for _, l := range s.Question {
-		rows = append(rows, wrapMarked(cellsOf(l), 0, w)...)
+// wrapped is lines as rows of at most w cells. The Model keeps it between frames
+// for its question, since wrapping one that holds a whole file takes many times
+// as long as the rest of a frame. It does not change once made.
+type wrapped struct {
+	lines []Line
+	w     int
+	rows  []Line
+}
+
+func wrapLines(lines []Line, w int) *wrapped {
+	k := &wrapped{lines: lines, w: w}
+	for _, l := range lines {
+		for _, cs := range wrapMarked(cellsOf(l), 0, w) {
+			k.rows = append(k.rows, lineOfCells(cs))
+		}
 	}
-	return rows
+	return k
+}
+
+// questionRows returns all the rows of s.Question, wrapped to w cells: those
+// kept, unless they are for another width or the host has changed the lines.
+func questionRows(s Screen, w int) []Line {
+	k := s.questionKept
+	if k == nil || k.w != w || !slices.EqualFunc(k.lines, s.Question, slices.Equal[Line]) {
+		k = wrapLines(s.Question, w)
+	}
+	return k.rows
+}
+
+// questionWindow is which of a question's rows show in spare rows: n from top,
+// and never past the last full page.
+func questionWindow(all, top, spare int) (from, n int) {
+	n = max(0, min(all, spare))
+	return max(0, min(top, all-n)), n
 }
 
 // listRegion returns the popup above the prompt: the title row, nil when
@@ -208,15 +236,15 @@ func questionRows(s Screen, w int) [][]cell {
 // A title needs a row of its own beside one list row. When the list has to
 // be cut it is windowed to keep the selected row, if any, in view.
 //
-// A question takes the popup's place: the rows are its own, at most spare of
-// them from s.questionTop, never past the last full page, and there is no title.
+// A question takes the popup's place: the rows are its own (see
+// [questionWindow]), and there is no title.
 func listRegion(s Screen, w, spare int) (title []cell, rows []Line) {
 	if s.Question != nil {
 		all := questionRows(s, w)
-		n := max(0, min(len(all), spare))
-		top := max(0, min(s.questionTop, len(all)-n))
-		for _, cs := range all[top : top+n] {
-			rows = append(rows, lineOfCells(cs))
+		top, n := questionWindow(len(all), s.questionTop, spare)
+		rows = make([]Line, 0, n)
+		for _, l := range all[top : top+n] {
+			rows = append(rows, slices.Clone(l)) // the caller may change it
 		}
 		return nil, rows
 	}
@@ -246,6 +274,7 @@ func listRegion(s Screen, w, spare int) (title []cell, rows []Line) {
 			break
 		}
 	}
+	rows = make([]Line, 0, n)
 	for _, l := range s.List[start : start+n] {
 		rows = append(rows, lineOfCells(listCells(l, w)))
 	}

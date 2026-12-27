@@ -8,6 +8,7 @@
 | --- | --- |
 | `model.go` | `Model`: routes keys to the parts below, runs entered lines, builds `Screen` |
 | `editor.go`, `keymap.go`, `key.go` | the prompt's editor, its bindings, and `Key` |
+| `question.go` | questions at the prompt: the queue, when one can be answered, and its keys |
 | `history.go`, `store_*.go` | history and its stores |
 | `command.go`, `invocation.go`, `complete.go` | the registry, argument splitting, completion |
 | `menu.go`, `list.go` | the slash menu and argument popup, and the completion list |

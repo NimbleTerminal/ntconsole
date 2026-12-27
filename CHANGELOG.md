@@ -6,8 +6,14 @@ Added:
 
 - `Ctx.Remote` reports whether a line came from `Model.Run` and not from the
   prompt, so that a command can refuse it.
-- `Key.Repeat` is set while a held key repeats. `teaconsole.KeyFrom` sets it
-  from Bubble Tea's `IsRepeat`, which only some terminals report.
+- `Ctx.Ask` and `Model.Ask` ask a `Question` at the prompt, which one key
+  answers: yes and no, or answers of your own. No key answers it until all of
+  it has been shown, or in the first 400 ms. It needs `Model.SetSize`.
+  `Model.Asking` returns the question that shows, `Model.Popup` how many rows
+  are taken above the prompt, and `Options.Now` is a clock for tests.
+- `Key.Repeat` is set while a held key repeats, so that it doesn't answer a
+  question. `teaconsole.KeyFrom` sets it from Bubble Tea's `IsRepeat`, which
+  only some terminals report.
 - `Screen.Question` holds the lines of a question. `Layout` draws them above the
   prompt, in place of the list; a renderer that doesn't use `Layout` has to.
 

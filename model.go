@@ -5,6 +5,7 @@ package ntconsole
 import (
 	"io"
 	"strings"
+	"time"
 
 	"nimbleterminal.dev/ntconsole/internal/cells"
 )
@@ -38,6 +39,9 @@ type Options struct {
 	// row it wraps onto; empty means "⇢ ". A typed line's echo never shows
 	// it: in the echo (not in the line run) its occurrences become "?".
 	RemoteMark string
+	// Now is the clock for questions (see [Model.Ask]); nil means time.Now. It
+	// is there so that a program can test what it asks without waiting.
+	Now func() time.Time
 }
 
 // defaultRemoteMark is Options.RemoteMark's default.
@@ -90,6 +94,10 @@ type Model struct {
 	sel        selection // the mouse selection over the log
 	copyText   string    // text waiting for TakeCopy
 	copyWanted bool
+
+	questions []*asked    // the one that shows, then those waiting behind it
+	shown     *asked      // the question in the last frame, nil for none
+	askWake   *time.Timer // wakes the program when the question's askSettle is over
 }
 
 // New returns a Model. The returned error is only a history load error: the
@@ -115,7 +123,7 @@ func New(opts Options) (*Model, error) {
 	}
 	m.out = m.Log.Writer(KindOutput).(*logWriter)
 	m.errw = m.Log.Writer(KindError).(*logWriter)
-	m.ctx = &Ctx{Out: m.out, Err: m.errw, Host: opts.Host, copyFn: m.requestCopy}
+	m.ctx = &Ctx{Out: m.out, Err: m.errw, Host: opts.Host, copyFn: m.requestCopy, askFn: m.Ask}
 	m.ctx.goFn = func(fn func(io.Writer)) {
 		w := m.Log.Writer(KindOutput).(*logWriter)
 		go func() {
@@ -139,10 +147,12 @@ func (m *Model) Slash() bool { return m.opts.Slash }
 // on a goroutine with its own log writer. Every call returns the same value.
 func (m *Model) Ctx() *Ctx { return m.ctx }
 
-// Busy reports whether the completion list or the slash menu (or its
-// argument popup) is open, a reverse search is active, or text is selected.
-// A host can use it to let esc finish those before its own use of esc.
-func (m *Model) Busy() bool { return m.listOpen || m.menu.open || m.searching || m.HasSelection() }
+// Busy reports whether a question shows, the completion list or the slash menu
+// (or its argument popup) is open, a reverse search is active, or text is
+// selected. A host can use it to let esc finish those before its own use of esc.
+func (m *Model) Busy() bool {
+	return m.asking() != nil || m.listOpen || m.menu.open || m.searching || m.HasSelection()
+}
 
 func (m *Model) pageSize() int {
 	if m.PageSize > 0 {
@@ -153,7 +163,8 @@ func (m *Model) pageSize() int {
 
 // Update applies one key and reports whether the console used it. A false
 // result means the host should handle the key: a reserved shortcut, an
-// unbound key, or ctrl+c on an empty line with no text selected.
+// unbound key, or ctrl+c on an empty line with no text selected. While a
+// question shows (see [Model.Ask]) only a reserved shortcut is returned.
 func (m *Model) Update(k Key) (handled bool) {
 	if _, ok := m.opts.Reserved.Match(k); ok {
 		return false
@@ -168,6 +179,9 @@ func (m *Model) Update(k Key) (handled bool) {
 			m.requestCopy(text)
 		}
 		m.ClearSelection()
+		return true
+	}
+	if m.questionKey(k) {
 		return true
 	}
 	isTab := k.Mod == 0 && k.Code == KeyTab && !k.Paste
@@ -465,7 +479,8 @@ type Screen struct {
 	logMarks []int // the bytes at the start of each line of Log drawn on every wrapped row
 	lastRows int   // the rows of Log's last line to draw, for a view scrolled back into it; 0 for all
 
-	questionTop int // the rows of the question scrolled off at the top
+	questionTop  int      // the rows of the question scrolled off at the top
+	questionKept *wrapped // the rows of the question, if the Model has them
 }
 
 // logMark is the bytes at the start of s.Log[i] drawn again on each row it
@@ -477,18 +492,30 @@ func (s Screen) logMark(i int) int {
 	return 0
 }
 
-// popup sets the rows of the open completion list or slash popup in s.
-func (m *Model) popup(s *Screen) {
+// popup sets what is open above the prompt in s: the question that shows, which
+// it returns, or else the rows of the completion list or slash popup. It does
+// not count as showing the question.
+func (m *Model) popup(s *Screen) *asked {
+	if q := m.asking(); q != nil {
+		s.Question, s.questionTop = q.screenLines(), q.top
+		if m.sized() {
+			s.questionKept = m.wrap(q)
+		}
+		return q
+	}
 	if m.listOpen {
 		s.List = m.List.Lines()
 	}
 	if m.menu.open && !m.searching {
 		s.ListTitle, s.List = m.menuLines()
 	}
+	return nil
 }
 
 // Screen returns the console's current state for a renderer. In reverse
-// search the prompt is "(search) query: match".
+// search the prompt is "(search) query: match". While a question shows it is the
+// answers' keys. Returning a question counts as showing it to the player, so do
+// not call Screen or PromptScreen while the console is hidden.
 func (m *Model) Screen() Screen {
 	s := m.PromptScreen()
 	m.fitScroll(s)
@@ -498,13 +525,17 @@ func (m *Model) Screen() Screen {
 	return s
 }
 
-// PromptScreen is [Model.Screen] without the log: the prompt, and the list or
-// menu open over it. Its Log is nil and it is Following. It is for a host that
-// draws something else in the log's place, by setting Log and Following, and
-// it does not go through the log, which Screen does.
+// PromptScreen is [Model.Screen] without the log: the prompt, and the list,
+// menu or question open over it. Its Log is nil and it is Following. It is for
+// a host that draws something else in the log's place, by setting Log and
+// Following, and it does not go through the log, which Screen does.
 func (m *Model) PromptScreen() Screen {
 	s := Screen{Following: true}
-	m.popup(&s)
+	if m.shown = m.popup(&s); m.shown != nil {
+		s.Prompt = m.questionPrompt(m.shown)
+		s.Cursor = len(s.Prompt.Text())
+		return s
+	}
 	if m.searching {
 		const label = "(search) "
 		s.Prompt = Line{{Text: label, Role: RolePrompt}}

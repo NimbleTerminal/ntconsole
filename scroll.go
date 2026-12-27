@@ -19,24 +19,32 @@ import "nimbleterminal.dev/ntconsole/internal/cells"
 // nothing. The scrolling keys then move the log by the rows drawn, pgup and
 // pgdown by the page shown, and the oldest page stays a full one. Until it
 // is called, or after a call with a zero size, they move by entries, and
-// pgup and pgdown by [Model.PageSize].
+// pgup and pgdown by [Model.PageSize], and no question can be answered (see
+// [Model.Ask]). A question goes back to its start when the width changes.
 func (m *Model) SetSize(w, h int, f *Frame) {
 	w, h = f.Inner(w, h)
 	if w > 0 && m.viewW > 0 && w != m.viewW {
 		m.rewrapScroll(m.viewW, w)
+	}
+	if w != m.viewW && len(m.questions) > 0 {
+		m.questions[0].top = 0
 	}
 	m.viewW, m.viewH = max(0, w), max(0, h)
 }
 
 func (m *Model) sized() bool { return m.viewW > 0 && m.viewH > 0 }
 
-// scrollKeys handles a scrolling key and reports whether k is one.
+// scrollKeys handles a scrolling key and reports whether k is one. A question
+// that does not fit takes them before the log.
 func (m *Model) scrollKeys(k Key) bool {
 	if !m.sized() {
 		return m.Log.Scroll(k, m.pageSize())
 	}
 	if _, ok := scrollKey(k, 1); !ok {
 		return false
+	}
+	if m.scrollQuestion(func(page int) int { delta, _ := scrollKey(k, page); return delta }) {
+		return true
 	}
 	var s Screen
 	m.popup(&s)

@@ -43,7 +43,7 @@ Keys are named as `Key.String` gives them: `` ` ``, `ctrl+o`, `alt+x`, `shift+up
 
 ### Esc
 
-Players expect esc to close the console, but it also closes the menu and drops a selection. Let those go first:
+Players expect esc to close the console, but it also closes the menu, drops a selection and answers a question. Let those go first:
 
 ```go
 if k.String() == "esc" && !g.con.Busy() {
@@ -79,7 +79,7 @@ A click can move them too: see [Mouse](#mouse).
 
 ### Ctrl+C
 
-With text selected, Ctrl+C copies it. Otherwise it clears the line. On an empty line `Update` returns it to you, so a program can quit on it without losing what someone was typing.
+With text selected, Ctrl+C copies it. While a question shows, it dismisses that. Otherwise it clears the line. On an empty line `Update` returns it to you, so a program can quit on it without losing what someone was typing.
 
 ## Size
 
@@ -89,7 +89,34 @@ Tell the console how large you draw it whenever that changes:
 g.con.SetSize(width, height/2, frame) // the same numbers you draw it with
 ```
 
-It then scrolls by the rows on screen, so a long line that wraps can be read to its end and a page is a page. Without a size it still works, but the scrolling keys move by whole log lines.
+It then scrolls by the rows on screen, so a long line that wraps can be read to its end and a page is a page. Without a size it still works, but the scrolling keys move by whole log lines, and no [question](#questions) can be answered.
+
+## Questions
+
+A command or the program can [ask something]({{< relref "commands#asking-before-doing-it" >}}). The console does most of the work. Three things are left to you:
+
+- **Call `SetSize`.** Without a size the console cannot know whether the whole question was shown, so no key answers it, and the prompt's row says so.
+- **Show the console if it is hidden.** A question waits until it is seen:
+
+```go
+if _, asking := g.con.Asking(); asking {
+	g.open = true
+}
+```
+
+- **Report it, if you report your state.** `Asking` is what `hub.State` and `teaconsole.Status` want to know:
+
+```go
+_, asking := con.Asking()
+hub.State(busy, asking, "")
+return status.Update(busy, asking)
+```
+
+Do not call `Screen` or `PromptScreen` while the console is hidden, because a question they return counts as shown. To learn how many rows are taken above the prompt, call `con.Popup()`, which does not count.
+
+The console signals `Changed` when the time before a question can be answered is over, so a program that [draws when the log changes]({{< relref "output" >}}) needs nothing more. If `Live` turns false for a reason other than a key, call `con.Log.Wake()`.
+
+To test what you ask without waiting, set `Options.Now` to a clock of your own.
 
 ## Mouse
 
@@ -136,9 +163,12 @@ Build the keys yourself. A key that types something carries its text. The others
 
 ```go
 con.Update(ntconsole.Key{Code: 'a', Text: "a"})
+con.Update(ntconsole.Key{Code: 'a', Text: "a", Repeat: true}) // still held down
 con.Update(ntconsole.Key{Code: ntconsole.KeyBackspace})
 con.Update(ntconsole.Key{Code: 'u', Mod: ntconsole.ModCtrl})
 con.Update(ntconsole.Key{Text: "pasted text", Paste: true})
 ```
+
+Set `Repeat` on the keys that come from holding one down, if you can tell. They do the same as others, except that they never answer a [question](#questions): a player who is holding `y` as it appears has not read it.
 
 The core has no terminal code in it, and builds with TinyGo and for `js/wasm`.
