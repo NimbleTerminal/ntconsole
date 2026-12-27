@@ -517,6 +517,63 @@ func TestMarkerOverAQuestion(t *testing.T) {
 	}
 }
 
+// Nor by the number of its lines, which may wrap onto more rows.
+func TestMarkerOverAQuestionOfAsManyLines(t *testing.T) {
+	a := newAsker(t, 40, 8)
+	steps(a.Console, 20, 0)
+	press(a.Console, "pgup")
+	gone := a.askLive("Delete?", "1\n2\n3\n4\n5")
+	s := a.Screen()
+	if got := rowsOf(s, 40, 8)[:2]; !slices.Equal(got, []string{moreBelow, "Delete?"}) {
+		t.Fatalf("the first rows are %q", got)
+	}
+	gone()
+	a.ask("Delete?", "1\n2\n3\n4\n"+strings.Repeat("word ", 9))
+	a.Screen()
+	if _, where := a.hit(s, 40, 8, nil, 3, 0); where != hitMore {
+		t.Errorf("the marker drawn is hit as %d, want %d", where, hitMore)
+	}
+}
+
+// At the end of its 400 ms the program is woken, to draw the answers as open.
+func TestAskWakes(t *testing.T) {
+	c := newConOf(t, 40, 8, ntconsole.Options{})
+	c.Ask(ntconsole.Question{Text: "Delete?"})
+	select {
+	case <-c.Log.Changed(): // what came before the question shows
+	default:
+	}
+	start := time.Now()
+	c.Screen()
+	select {
+	case <-c.Log.Changed():
+		if d := time.Since(start); d < 350*time.Millisecond {
+			t.Errorf("woken after %v", d)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("not woken")
+	}
+	if s := c.Screen(); s.Prompt[0].Role != ntconsole.RoleAccent {
+		t.Errorf("the answers are still closed: %v", s.Prompt)
+	}
+}
+
+// A search hidden by browsing ends at the first key typed, also when a question
+// has gone since the frame and nothing has been drawn after it.
+func TestSearchEndsAfterAGoneQuestion(t *testing.T) {
+	askAtSizes(t, func(t *testing.T, a *asker, _ []*Block) {
+		enter(a.Console, "/build")
+		press(a.Console, "ctrl+r", "b")
+		gone := a.askLive("Delete?", "")
+		a.ready()
+		gone()
+		press(a.Console, "alt+up", "x")
+		if got := rows(a.Console)[a.h-1]; got != "> x" {
+			t.Errorf("the prompt's row is %q, want %q", got, "> x")
+		}
+	})
+}
+
 // Nothing but a frame counts as showing it, so that no key pressed while the
 // console is hidden answers it.
 func TestSetOpenDoesNotDrawIt(t *testing.T) {

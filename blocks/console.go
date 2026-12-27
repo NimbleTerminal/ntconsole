@@ -238,8 +238,12 @@ func (c *Console) Update(k ntconsole.Key) (handled bool) {
 // prompt. In a console one row high nothing ever is, and a menu ends too. No
 // question may show: the esc would be an answer that nobody gave.
 func (c *Console) endSearch() {
-	if rows, _ := c.Popup(); rows == 0 && c.Model.Busy() {
-		c.pass(ntconsole.Key{Code: ntconsole.KeyEsc})
+	// Twice at most: after a question that has gone since the frame, the Model
+	// takes the first key for it.
+	for range 2 {
+		if rows, _ := c.Popup(); rows == 0 && c.Model.Busy() {
+			c.pass(ntconsole.Key{Code: ntconsole.KeyEsc})
+		}
 	}
 }
 
@@ -258,13 +262,13 @@ func (c *Console) pass(k ntconsole.Key) (handled bool) {
 	c.Feed.mu.Lock()
 	c.echoes = c.Feed.echoes
 	if asking {
-		c.Feed.asked = text + " "
+		c.Feed.answerPrefix = text + " "
 	}
 	c.Feed.mu.Unlock()
 	c.passing, c.asked = true, asking
 	handled = c.Model.Update(k)
 	c.begin()
-	c.Feed.asked = ""
+	c.Feed.answerPrefix = ""
 	c.Feed.mu.Unlock()
 	if c.entered && !c.asked {
 		c.mark.kept = false // that was the line it was kept for

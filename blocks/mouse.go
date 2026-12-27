@@ -66,7 +66,7 @@ const (
 func (c *Console) drawnAs(s ntconsole.Screen) *drawn {
 	for i := range c.frames {
 		d := c.frames[(c.frame-i+len(c.frames))%len(c.frames)]
-		if d != nil && len(d.s.Log) == len(s.Log) && len(d.s.Question) == len(s.Question) && d.s.Following == s.Following && (len(s.Log) == 0 || &d.s.Log[0] == &s.Log[0]) {
+		if d != nil && len(d.s.Log) == len(s.Log) && len(d.s.Question) == len(s.Question) && d.s.Following == s.Following && (len(s.Log) == 0 || &d.s.Log[0] == &s.Log[0]) && (len(s.Question) == 0 || &d.s.Question[0] == &s.Question[0]) {
 			return d
 		}
 	}

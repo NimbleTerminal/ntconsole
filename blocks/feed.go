@@ -94,9 +94,11 @@ type Feed struct {
 	nextID int
 	lines  int    // the sum of the blocks' costs
 	out    *Block // the plain block the log's next line goes to; nil to begin one
-	asked  string // while a question has a key: how the line that logs its answer begins; else empty
-	echoes int    // the entered lines and the answers logged so far
-	opens  int    // how often a change of an Info has opened a block
+	// While a question has a key: how the line that logs its answer begins;
+	// else empty.
+	answerPrefix string
+	echoes       int // the entered lines and the answers logged so far
+	opens        int // how often a change of an Info has opened a block
 
 	// The log's unfinished lines as the Console last saw them, and those of
 	// them that have ended since.
@@ -320,7 +322,7 @@ func (f *Feed) clear() {
 func (f *Feed) logged(e ntconsole.Entry) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	if e.Kind == ntconsole.KindEcho || f.asked != "" && e.Kind == ntconsole.KindInfo && strings.HasPrefix(e.Text, f.asked) {
+	if e.Kind == ntconsole.KindEcho || f.answerPrefix != "" && e.Kind == ntconsole.KindInfo && strings.HasPrefix(e.Text, f.answerPrefix) {
 		f.echoes++
 	}
 	alone := e.Kind == ntconsole.KindEcho || e.Kind == ntconsole.KindRemote
