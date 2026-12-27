@@ -95,7 +95,7 @@ It then scrolls by the rows on screen, so a long line that wraps can be read to 
 
 A command or the program can [ask something]({{< relref "commands#asking-before-doing-it" >}}). The console does most of the work. Three things are left to you:
 
-- **Call `SetSize`.** Without a size the console cannot know whether the whole question was shown, so no key answers it, and the prompt's row says so.
+- **Call `SetSize`.** Without a size the console cannot know whether the end of the question was shown, so no key answers it, and the prompt's row says so.
 - **Show the console if it is hidden.** A question waits until it is seen:
 
 ```go

@@ -18,13 +18,16 @@ const askSettle = 400 * time.Millisecond
 
 // Question is something to ask, answered with one key.
 //
-// What is shown is plain text. A control sequence is removed with all that is
-// in it. One that is not ended on its line loses only its start, so it hides
-// nothing that follows. Control characters, text-direction characters and the
-// invisible tag characters (U+E0000 to U+E007F) are removed too, and other
-// characters without a width, such as U+200B, are not drawn. None of that leaves
-// a sign, so a program that asks about text from elsewhere, and must show all of
-// it, escapes it first, as fmt's %q does.
+// What is shown is plain text. A control sequence that is ended is removed with
+// all that is in it. One that is not ended on its line loses only its start, so
+// it hides nothing that follows, and of one that begins with a control character
+// from U+0080 to U+009F written as UTF-8, only that character goes. Other control
+// characters, text-direction characters and the invisible tag characters
+// (U+E0000 to U+E007F) are removed too, and other characters without a width,
+// such as U+200B, are not drawn. None of that leaves a sign, so a program that
+// asks about text from elsewhere, and must show all of it, escapes it first, as
+// fmt's %+q does. %q is not enough: it leaves variation selectors and a few other
+// invisible characters as they are.
 type Question struct {
 	// Text is what is asked, and what the log keeps. It wraps, and its line
 	// breaks become spaces.
