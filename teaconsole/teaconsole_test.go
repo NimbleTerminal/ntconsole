@@ -66,6 +66,27 @@ func TestTeaKeyFrom(t *testing.T) {
 	}
 }
 
+// A held key that repeats is told from a new press, and is otherwise the same
+// key.
+func TestTeaRepeat(t *testing.T) {
+	for _, msg := range []tea.KeyPressMsg{
+		{Code: 'y', Text: "y"},
+		{Code: tea.KeyEnter},
+		{Code: 'a', ShiftedCode: 'A', Mod: tea.ModShift},
+		{Code: 'a', Mod: tea.ModCtrl},
+	} {
+		first := KeyFrom(msg)
+		msg.IsRepeat = true
+		held := KeyFrom(msg)
+		if first.Repeat || !held.Repeat {
+			t.Errorf("%s: Repeat = %v then %v, want false then true", first, first.Repeat, held.Repeat)
+		}
+		if held.String() != first.String() {
+			t.Errorf("held %q is named %q", first, held)
+		}
+	}
+}
+
 // An unmapped key must never type anything.
 func TestTeaUnmappedKeyTypesNothing(t *testing.T) {
 	m, _ := ntconsole.New(ntconsole.Options{})

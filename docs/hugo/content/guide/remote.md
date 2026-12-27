@@ -53,6 +53,25 @@ case remoteLine:
 
 `Run` marks the line `⇢` in the log, so a player can see that it was not typed.
 
+A command can tell too. While a line from `Run` is running, `ctx.Remote()` is true, so a command that only the player should give can refuse it:
+
+```go
+con.Registry.Register(ntconsole.Command{
+	Name:    "delete",
+	Usage:   "delete NAME",
+	Summary: "delete a saved game",
+	Run: func(ctx *ntconsole.Ctx, inv ntconsole.Invocation) error {
+		if ctx.Remote() {
+			return errors.New("only at the keyboard")
+		}
+		fmt.Fprintln(ctx.Out, "deleted", inv.Arg(0))
+		return nil
+	},
+})
+```
+
+It answers for the line being run, so ask it in `Run` or `OnText` itself, not later from a function given to `ctx.Go`.
+
 ## Connecting
 
 From Go:

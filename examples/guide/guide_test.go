@@ -7,6 +7,7 @@ package guide
 import (
 	"bufio"
 	"context"
+	"errors"
 	"fmt"
 	"image"
 	"image/color"
@@ -486,6 +487,30 @@ func TestHistory(t *testing.T) {
 	if got := con.Editor.Value(); got != "/speed " {
 		t.Errorf("alt+backspace left %q", got)
 	}
+}
+
+func registerDelete(con *ntconsole.Model) {
+	con.Registry.Register(ntconsole.Command{
+		Name:    "delete",
+		Usage:   "delete NAME",
+		Summary: "delete a saved game",
+		Run: func(ctx *ntconsole.Ctx, inv ntconsole.Invocation) error {
+			if ctx.Remote() {
+				return errors.New("only at the keyboard")
+			}
+			fmt.Fprintln(ctx.Out, "deleted", inv.Arg(0))
+			return nil
+		},
+	})
+}
+
+func TestRemoteRefused(t *testing.T) {
+	con := newConsole(t, &gameWorld{})
+	registerDelete(con)
+	enter(con, "/delete north")
+	wantLast(t, con, ntconsole.KindOutput, "deleted north")
+	con.Run("/delete south")
+	wantLast(t, con, ntconsole.KindError, "only at the keyboard")
 }
 
 type remoteLine string

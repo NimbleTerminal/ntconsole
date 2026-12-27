@@ -31,12 +31,14 @@ const (
 
 // Key is one input event, independent of any terminal or UI toolkit. Code is
 // a rune or one of the special Key* codes. Text holds printable input, or the
-// pasted text when Paste is set.
+// pasted text when Paste is set. Repeat is set while a held key repeats, if
+// the input can tell; it is not part of the key's name.
 type Key struct {
-	Code  rune
-	Text  string
-	Mod   Mod
-	Paste bool
+	Code   rune
+	Text   string
+	Mod    Mod
+	Paste  bool
+	Repeat bool
 }
 
 var keyNames = map[rune]string{

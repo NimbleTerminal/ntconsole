@@ -25,7 +25,14 @@ type Ctx struct {
 	goFn func(func(io.Writer))
 	// copyFn is set by the Model to take Copy requests.
 	copyFn func(string)
+	// remote is set while Model.Run runs a line.
+	remote bool
 }
+
+// Remote reports whether the line being run came from [Model.Run] and not from
+// the prompt. It is for a command's Run and for OnText, while they run.
+// Without a Model it is false.
+func (c *Ctx) Remote() bool { return c != nil && c.remote }
 
 // Copy asks the host to put text on the clipboard, as a mouse selection
 // does (see Model.TakeCopy). Call it from a command's Run, on the UI

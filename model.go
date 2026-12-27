@@ -258,9 +258,12 @@ func (m *Model) submit(text string) {
 // starts, as does every row it wraps onto, with Options.RemoteMark, and it
 // is not added to the history. It leaves the line being edited, and any
 // list or menu open over it, as they are. Run belongs to the UI goroutine,
-// as Update does.
+// as Update does. While the line runs, [Ctx.Remote] is true.
 func (m *Model) Run(text string) {
 	m.Log.AddMarked(KindRemote, m.remoteMark(), text)
+	// Put back what was there: a typed command may run a remote line.
+	defer func(was bool) { m.ctx.remote = was }(m.ctx.remote)
+	m.ctx.remote = true
 	m.run(text)
 }
 

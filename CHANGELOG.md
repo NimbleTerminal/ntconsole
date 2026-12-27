@@ -1,5 +1,14 @@
 # `ntconsole` CHANGELOG
 
+## v0.3.0 (unreleased)
+
+Added:
+
+- `Ctx.Remote` reports whether a line came from `Model.Run` and not from the
+  prompt, so that a command can refuse it.
+- `Key.Repeat` is set while a held key repeats. `teaconsole.KeyFrom` sets it
+  from Bubble Tea's `IsRepeat`, which only some terminals report.
+
 ## v0.2.0 (2026-12-27)
 
 Added:

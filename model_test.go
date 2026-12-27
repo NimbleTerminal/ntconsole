@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -986,4 +987,26 @@ func TestPromptScreen(t *testing.T) {
 	m.Update(Key{Code: KeyEsc})
 	m.Update(Key{Code: 'r', Mod: ModCtrl})
 	check("in a search")
+}
+
+func TestCtxRemote(t *testing.T) {
+	m, _ := New(Options{Slash: true})
+	var got []string
+	note := func(ctx *Ctx, what string) { got = append(got, fmt.Sprint(what, " ", ctx.Remote())) }
+	m.OnText = func(ctx *Ctx, text string) { note(ctx, text) }
+	_ = m.Registry.Register(Command{Name: "who", Run: func(ctx *Ctx, _ Invocation) error { note(ctx, "who"); return nil }})
+	_ = m.Registry.Register(Command{Name: "nest", Run: func(ctx *Ctx, _ Invocation) error { m.Run("/who"); note(ctx, "nest"); return nil }})
+	mSubmit(m, "/who")
+	m.Run("/who")
+	mSubmit(m, "hi")
+	m.Run("hi")
+	mSubmit(m, "/nest") // a typed command that runs a remote line is still a typed one
+	mSubmit(m, "/who")
+	want := []string{"who false", "who true", "hi false", "hi true", "who true", "nest false", "who false"}
+	if !slices.Equal(got, want) {
+		t.Errorf("got %q, want %q", got, want)
+	}
+	if (&Ctx{}).Remote() || (*Ctx)(nil).Remote() {
+		t.Error("remote without a Model")
+	}
 }

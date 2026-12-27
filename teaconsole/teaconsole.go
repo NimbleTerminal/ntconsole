@@ -46,8 +46,16 @@ var specialKeys = map[rune]rune{
 // a shifted key reported without text (shift+a, shift+1) types its
 // ShiftedCode ("A", "!").
 // Keys ntconsole has no name for (function keys, media keys, bare modifiers)
-// become the zero Key, which the editor declines.
+// become the zero Key, which the editor declines. Repeat is Bubble Tea's
+// IsRepeat, which only some terminals report.
 func KeyFrom(msg tea.KeyPressMsg) ntconsole.Key {
+	k := keyFrom(msg)
+	k.Repeat = msg.IsRepeat
+	return k
+}
+
+// keyFrom is KeyFrom without Repeat.
+func keyFrom(msg tea.KeyPressMsg) ntconsole.Key {
 	var mod ntconsole.Mod
 	if msg.Mod&tea.ModShift != 0 {
 		mod |= ntconsole.ModShift
