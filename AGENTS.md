@@ -16,6 +16,7 @@
 | `selection.go` | mouse selection and copy requests |
 | `term.go`, `frame.go`, `text.go` | `Layout`, `RenderTerm`, `Frame`, and `Role`, `Span`, `Line` |
 | `internal/cells/` | text as terminal cells: splitting, wrapping, words, cleaning; shared by the core and `blocks` |
+| `internal/askcheck/` | what the fuzz targets check of questions, from the keys and the rows drawn; shared by the core's and `blocks`' |
 | `blocks/` | `Console`: a `Model` whose output is blocks that open and close. `feed.go` holds them, `layout.go` makes their rows, `scroll.go`, `mouse.go` and `browse.go` act on them |
 | `teaconsole/` | the Bubble Tea adapter |
 | `tinyconsole/` | the image renderer and its font (`fonts/`, `internal/bdfgen`) |

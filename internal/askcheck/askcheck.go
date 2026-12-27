@@ -1,0 +1,174 @@
+// Copyright (c) 2026 Neomantra Corp.
+
+// Package askcheck checks, for the fuzz targets, what is promised of
+// questions: a [Book] fails the test when one is answered by someone who has
+// not been shown all of it, or by accident. It keeps its own books of which
+// questions wait, what has been drawn of them and for how long, from what the
+// target tells it: the keys and the rows drawn. It takes none of that from the
+// console.
+package askcheck
+
+import (
+	"slices"
+	"strconv"
+	"time"
+)
+
+// settle is how long a question shows, with no key pressed, before a key can
+// answer it.
+const settle = 400 * time.Millisecond
+
+// TB is what a Book needs of a *testing.T.
+type TB interface {
+	Helper()
+	Fatalf(format string, args ...any)
+}
+
+// Key is what a Book needs to know of a key.
+type Key struct {
+	Esc, CtrlC, Paste, Repeat bool
+	Scrolls                   bool // it is one of the scrolling keys
+	Elsewhere                 bool // it is not for a question: reserved, or for a selection
+}
+
+// AskFunc asks the console a question with the default answers.
+type AskFunc func(text, body string, live func() bool, done func(string) error)
+
+// Book is the questions asked of one console.
+type Book struct {
+	t   TB
+	now func() time.Time
+	ask AskFunc
+	qs  []*question
+	key *Key // the one being pressed
+}
+
+type question struct {
+	tag                  string // the last line of its body, which no other has
+	live, done, gone     bool
+	drawn, ended, waited bool      // a row, the last row, and settle without a key
+	quiet                time.Time // when the last wait for that began
+}
+
+// New returns a Book for a console whose clock is now.
+func New(t TB, now func() time.Time, ask AskFunc) *Book {
+	return &Book{t: t, now: now, ask: ask}
+}
+
+// Ask asks a question. With live set it has a Live, which [Book.Gone] turns
+// false. With again set its Done asks it once more.
+func (b *Book) Ask(text, body string, live, again bool) {
+	q := &question{tag: "#" + strconv.Itoa(len(b.qs)), live: live}
+	b.qs = append(b.qs, q)
+	full := q.tag
+	if body != "" {
+		full = body + "\n" + q.tag
+	}
+	var alive func() bool
+	if live {
+		alive = func() bool { return !q.gone }
+	}
+	b.ask(text, full, alive, func(answer string) error {
+		b.t.Helper()
+		b.answered(q, answer)
+		if again {
+			b.Ask(text, body, live, false)
+		}
+		return nil
+	})
+}
+
+// Gone turns the Live of the oldest question that has one false.
+func (b *Book) Gone() {
+	for _, q := range b.qs {
+		if q.live && !q.done && !q.gone {
+			q.gone = true
+			return
+		}
+	}
+}
+
+// front is the question that should show, nil for none.
+func (b *Book) front() *question {
+	for _, q := range b.qs {
+		if !q.done && !q.gone {
+			return q
+		}
+	}
+	return nil
+}
+
+// Press is called for every key, with press giving it to the console.
+func (b *Book) Press(k Key, press func()) {
+	if q := b.front(); q != nil && q.drawn && !q.waited && !k.Elsewhere && !k.Scrolls && !k.CtrlC {
+		if now := b.now(); now.Sub(q.quiet) >= settle {
+			q.waited = true
+		} else {
+			q.quiet = now // a key in the wait starts it again
+		}
+	}
+	b.key = &k
+	press()
+	b.key = nil
+}
+
+func (b *Book) answered(q *question, answer string) {
+	b.t.Helper()
+	k := b.key
+	switch {
+	case q.done:
+		b.t.Fatalf("Done of %s has run twice", q.tag)
+	case q.gone:
+		b.t.Fatalf("Done of %s ran after its Live was false", q.tag)
+	case q != b.front():
+		b.t.Fatalf("%s was answered while an older question waits", q.tag)
+	case k == nil:
+		b.t.Fatalf("%s was answered %q with no key pressed", q.tag, answer)
+	case k.CtrlC:
+		if answer != "" {
+			b.t.Fatalf("ctrl+c answered %s %q", q.tag, answer)
+		}
+	case k.Paste || k.Repeat:
+		b.t.Fatalf("a paste or a held key answered %s %q: %+v", q.tag, answer, *k)
+	case answer == "" && !k.Esc:
+		b.t.Fatalf("%s was dismissed by another key than esc and ctrl+c", q.tag)
+	case !q.waited:
+		b.t.Fatalf("%s was answered %q before it had shown for %v without a key", q.tag, answer, settle)
+	case k.Esc:
+		if answer == "yes" {
+			b.t.Fatalf("esc answered %s yes", q.tag)
+		}
+	case !q.ended:
+		b.t.Fatalf("%s was answered %q before its last row was drawn", q.tag, answer)
+	}
+	q.done = true
+}
+
+// Frame is called for every frame drawn. lines are the Screen's Question, all
+// is every row it wraps onto at the width drawn, and above is the rows of the
+// frame over the prompt's: none when the console has no size.
+func (b *Book) Frame(lines, above, all []string) {
+	b.t.Helper()
+	q := b.front()
+	switch {
+	case q == nil:
+		if lines != nil {
+			b.t.Fatalf("a question shows, %q, and none waits", lines)
+		}
+		return
+	case len(lines) == 0 || lines[len(lines)-1] != q.tag:
+		b.t.Fatalf("%s waits first, and the question shown is %q", q.tag, lines)
+	}
+	n := min(len(above), len(all))
+	if n == 0 {
+		return
+	}
+	if !q.drawn {
+		q.drawn, q.quiet = true, b.now()
+	}
+	// The last page holds the tag, so no other is taken for it unless the width
+	// cuts the tag up.
+	if slices.Equal(above[len(above)-n:], all[len(all)-n:]) {
+		q.ended = true
+	}
+}

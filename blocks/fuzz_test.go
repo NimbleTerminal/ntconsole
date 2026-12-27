@@ -16,6 +16,7 @@ import (
 	"github.com/charmbracelet/x/ansi"
 
 	"nimbleterminal.dev/ntconsole"
+	"nimbleterminal.dev/ntconsole/internal/askcheck"
 	"nimbleterminal.dev/ntconsole/internal/cells"
 )
 
@@ -138,8 +139,8 @@ func (b session) replace(i int, s string) session {
 }
 
 // fuzzConsole is a console whose commands call it.
-func fuzzConsole(bs *[]*Block) *Console {
-	c, _ := New(ntconsole.Options{Prompt: "> ", Slash: true, LogMax: 12, HistoryMax: 5, Reserved: ntconsole.Actions{{ID: "x", Keys: []string{"ctrl+x"}}}})
+func fuzzConsole(bs *[]*Block, now func() time.Time) *Console {
+	c, _ := New(ntconsole.Options{Prompt: "> ", Slash: true, LogMax: 12, HistoryMax: 5, Now: now, Reserved: ntconsole.Actions{{ID: "x", Keys: []string{"ctrl+x"}}}})
 	c.OnText = func(ctx *ntconsole.Ctx, text string) { fmt.Fprint(ctx.Out, text) }
 	for name, run := range map[string]func(ctx *ntconsole.Ctx, inv ntconsole.Invocation){
 		"look": func(*ntconsole.Ctx, ntconsole.Invocation) { c.Browse() },
@@ -162,6 +163,50 @@ func fuzzConsole(bs *[]*Block) *Console {
 		}
 	}
 	return c
+}
+
+// askBook keeps the books of the questions that c is asked.
+func askBook(t *testing.T, c *Console, now func() time.Time) *askcheck.Book {
+	return askcheck.New(t, now, func(text, body string, live func() bool, done func(string) error) {
+		c.Ask(ntconsole.Question{Text: text, Body: body, Live: live, Done: done})
+	})
+}
+
+// pressed is what the books need to know of k.
+func (c *Console) pressed(k ntconsole.Key) askcheck.Key {
+	_, scrolls := scrollKey(k, 1)
+	a := askcheck.Key{Paste: k.Paste, Repeat: k.Repeat, Scrolls: scrolls}
+	a.Esc = isKey(k, 0, ntconsole.KeyEsc)
+	a.CtrlC = !k.Repeat && isKey(k, ntconsole.ModCtrl, 'c')
+	_, reserved := c.reserved.Match(k)
+	a.Elsewhere = reserved || c.Keys.Detail.Matches(k) || (a.Esc || a.CtrlC) && c.HasSelection()
+	return a
+}
+
+// checkQuestion tells the books what a frame of s, w×h cells inside, shows of
+// its question.
+func checkQuestion(b *askcheck.Book, s ntconsole.Screen, w, h int) {
+	texts := func(ls []ntconsole.Line) (out []string) {
+		for _, l := range ls {
+			out = append(out, l.Text())
+		}
+		return out
+	}
+	var above, all []string
+	if s.Question != nil && w > 0 && h > 1 {
+		above = texts(ntconsole.Layout(s, w, h)[:h-1])
+		// All of its rows: under more lines of a log than can show.
+		most := len(s.Question) + 2
+		for _, l := range s.Question {
+			most += len(l.Text())
+		}
+		rows := ntconsole.Layout(ntconsole.Screen{Question: s.Question, Following: true, Log: slices.Repeat([]ntconsole.Line{roomMark}, most)}, w, most)[:most-1]
+		for len(rows) > 0 && len(rows[0]) == 1 && rows[0][0].Role == roomMark[0].Role {
+			rows = rows[1:]
+		}
+		all = texts(rows)
+	}
+	b.Frame(texts(s.Question), above, all)
 }
 
 // held is what a copy can have lines of: each line of text and each title held.
@@ -216,7 +261,7 @@ func checkFeed(t *testing.T, f *Feed) {
 
 // checkConsole draws c as a program would and checks what is drawn. logged
 // says that it holds only what was written to the log.
-func checkConsole(t *testing.T, c *Console, w, h int, frame *ntconsole.Frame, logged bool) ntconsole.Screen {
+func checkConsole(t *testing.T, c *Console, book *askcheck.Book, w, h int, frame *ntconsole.Frame, logged bool) ntconsole.Screen {
 	t.Helper()
 	checkFeed(t, c.Feed)
 	s := c.Screen()
@@ -242,6 +287,11 @@ func checkConsole(t *testing.T, c *Console, w, h int, frame *ntconsole.Frame, lo
 	}
 
 	iw, ih := frame.Inner(w, h)
+	if c.sized() {
+		checkQuestion(book, s, iw, ih)
+	} else {
+		checkQuestion(book, s, 0, 0)
+	}
 	if !c.sized() {
 		if len(s.Log) != 0 {
 			t.Fatalf("%d rows before SetSize", len(s.Log))
@@ -306,6 +356,27 @@ func checkConsole(t *testing.T, c *Console, w, h int, frame *ntconsole.Frame, lo
 	return s
 }
 
+func (b session) gone() session         { return append(b, 16, 1) }
+func (b session) wait(ms int) session   { return append(b, 16, 2, byte(ms/4)) }
+func (b session) held(n string) session { return append(append(b, 16, 3), session{}.keys(n)[1:]...) }
+func (b session) hide() session         { return append(b, 16, 4) } // or shows again
+
+// ask asks a question, with a Live if live, and one whose Done asks it again if
+// again.
+func (b session) ask(text, body string, live bool) session { return b.asks(text, body, live, false) }
+func (b session) askTwice(text, body string) session       { return b.asks(text, body, false, true) }
+
+func (b session) asks(text, body string, live, again bool) session {
+	var flags byte
+	if live {
+		flags |= 1
+	}
+	if again {
+		flags |= 2
+	}
+	return append(append(append(append(b, 16, 0), lenText(text)...), lenText(body)...), flags)
+}
+
 // checkStill checks that output has not moved a view that is scrolled back and
 // was drawn as was: it begins with the same row while that is held.
 func checkStill(t *testing.T, c *Console, was *drawn) {
@@ -322,7 +393,8 @@ func checkStill(t *testing.T, c *Console, was *drawn) {
 	}
 }
 
-// FuzzConsole plays a session: keys, mouse, output, blocks and their changes.
+// FuzzConsole plays a session: keys, mouse, output, blocks and their changes,
+// and questions, which nobody may answer unseen or by accident.
 func FuzzConsole(f *testing.F) {
 	sample := func(d Detail) session {
 		return session{}.size(32, 8).detail(d).log(ntconsole.KindEcho, "> /build all").
@@ -377,10 +449,33 @@ func FuzzConsole(f *testing.F) {
 		f.Add([]byte(session{}.size(3, 9).run(s).size(4, 9)))
 	}
 	f.Add([]byte(sample(Normal).keys("ctrl+o", "up").keys("/use it").keys("enter").run("/look").keys("down").run("/more").run("/wipe").run("/look")))
+	// A question of more rows than fit, asked while browsing: answered too
+	// soon, then unread, then read to its end and answered.
+	long := "a\nb\nc\nd\ne\nf\ng\nh\ni\nj"
+	asked := sample(Normal).keys("ctrl+o", "up").ask("Delete?", long, false)
+	f.Add([]byte(slices.Clone(asked).keys("y").wait(500).keys("y", "pgdown").wait(500).keys("y", "ctrl+end", "y")))
+	f.Add([]byte(slices.Clone(asked).keys("y", "alt+up").wait(500).keys("enter").held("y").keys("ctrl+end").held("esc").keys("y")))
+	f.Add([]byte(slices.Clone(asked).keys("esc").wait(500).keys("esc").askTwice("Again?", "").wait(500).keys("n", "y").wait(500).keys("y")))
+	// A key 300 ms in starts the 400 ms again.
+	f.Add([]byte(sample(Normal).ask("Delete?", "", false).wait(300).keys("x").wait(300).keys("y").wait(500).keys("y")))
+	// Scrolled back: gone by its Live, with one waiting
+	// behind it, and asked while the console is hidden.
+	f.Add([]byte(sample(Verbose).keys("pgup").ask("One?", "", true).ask("Two?", "", true).wait(500).keys("ctrl+c").
+		wait(500).gone().keys("y").wait(500).keys("y").ask("Three?", "", true).gone().keys("alt+up", "y")))
+	f.Add([]byte(sample(Normal).mouse(ntconsole.MousePress, 6, 3, 1000).mouse(ntconsole.MouseDrag, 9, 5, 0).hide().ask("Sure?", "", false).
+		wait(500).keys("y", "esc", "ctrl+t").wait(500).keys("y").hide().keys("y").wait(500).keys("y")))
+	// A search that browsing has hidden, under a question that goes.
+	f.Add([]byte(session{}.size(20, 6).run("/use a").keys("ctrl+r", "a").ask("Delete?", "", true).gone().keys("alt+up", "x")))
+	for _, s := range hostile {
+		f.Add([]byte(session{}.size(9, 5).ask(s, s, false).wait(500).keys("y", "ctrl+end", "y")))
+	}
 	f.Fuzz(func(t *testing.T, data []byte) {
 		d := &feed{data}
 		var bs []*Block
-		c := fuzzConsole(&bs)
+		now := time.Unix(0, 0)
+		clock := func() time.Time { return now }
+		c := fuzzConsole(&bs, clock)
+		book := askBook(t, c, clock)
 		none := newFeed(0, func() {}).Add(Info{Title: "elsewhere"})
 		block := func() *Block {
 			if len(bs) == 0 {
@@ -391,17 +486,20 @@ func FuzzConsole(f *testing.F) {
 		w, h := 0, 0
 		var frame *ntconsole.Frame
 		writers := [2]io.Writer{c.Log.Writer(ntconsole.KindOutput), c.Log.Writer(ntconsole.KindError)}
-		now := time.Unix(0, 0)
-		s := checkConsole(t, c, w, h, frame, len(bs) == 0)
+		hidden, drew := false, true
+		press := func(k ntconsole.Key) {
+			book.Press(c.pressed(k), func() { c.Update(k) })
+		}
+		s := checkConsole(t, c, book, w, h, frame, len(bs) == 0)
 		for range 200 {
 			if len(d.b) == 0 {
 				break
 			}
 			was, back := c.frames[c.frame], !s.Following && !c.mark.on
-			op := d.next() % 16
+			op := d.next() % 17
 			switch op {
 			case 0, 1:
-				c.Update(d.key())
+				press(d.key())
 			case 2:
 				now = now.Add(time.Duration(d.next()) * 4 * time.Millisecond)
 				c.Mouse(ntconsole.Mouse{Action: ntconsole.MouseAction(d.next() % 5), X: d.next()%(w+4) - 2, Y: d.next()%(h+4) - 2, Time: now}, s, w, h, frame)
@@ -441,11 +539,33 @@ func FuzzConsole(f *testing.F) {
 				} else {
 					c.Browse()
 				}
+			case 16:
+				switch d.next() % 5 {
+				case 0:
+					text, body, flags := d.text(), d.text(), d.next()
+					book.Ask(text, body, flags&1 != 0, flags&2 != 0)
+				case 1:
+					book.Gone()
+				case 2:
+					now = now.Add(time.Duration(d.next()) * 4 * time.Millisecond)
+				case 3:
+					k := d.key()
+					k.Repeat = true
+					press(k)
+				case 4:
+					hidden = !hidden
+				}
 			}
-			s = checkConsole(t, c, w, h, frame, len(bs) == 0)
-			if back && !s.Following && slices.Contains([]int{3, 4, 8, 9, 10}, op) {
+			if hidden {
+				drew = false
+				continue
+			}
+			s = checkConsole(t, c, book, w, h, frame, len(bs) == 0)
+			// was is the frame before the operation, unless some were not drawn.
+			if drew && back && !s.Following && slices.Contains([]int{3, 4, 8, 9, 10}, op) {
 				checkStill(t, c, was)
 			}
+			drew = true
 		}
 		for _, b := range c.Feed.blocks { // roles do not change what a line says
 			if want := cells.Sanitize(string(b.part)); b.begun && b.at(len(b.text)-1).line.Text() != want {

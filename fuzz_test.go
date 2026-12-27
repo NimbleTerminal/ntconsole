@@ -13,6 +13,8 @@ import (
 	"unicode/utf8"
 
 	"github.com/charmbracelet/x/ansi"
+
+	"nimbleterminal.dev/ntconsole/internal/askcheck"
 )
 
 // The fuzz targets check what the documentation promises, on any input. go
@@ -298,8 +300,8 @@ func FuzzLayout(f *testing.F) {
 }
 
 // fuzzModel is a console with commands that complete, print and fail.
-func fuzzModel(slash bool) *Model {
-	m, _ := New(Options{Prompt: "> ", Slash: slash, LogMax: 12, HistoryMax: 5})
+func fuzzModel(slash bool, now func() time.Time) *Model {
+	m, _ := New(Options{Prompt: "> ", Slash: slash, LogMax: 12, HistoryMax: 5, Now: now})
 	m.OnText = func(ctx *Ctx, text string) { fmt.Fprint(ctx.Out, text) }
 	for _, c := range []Command{
 		{
@@ -322,8 +324,52 @@ func fuzzModel(slash bool) *Model {
 	return m
 }
 
+// askBook keeps the books of the questions that m is asked.
+func askBook(t *testing.T, m *Model, now func() time.Time) *askcheck.Book {
+	return askcheck.New(t, now, func(text, body string, live func() bool, done func(string) error) {
+		m.Ask(Question{Text: text, Body: body, Live: live, Done: done})
+	})
+}
+
+// pressed is what the books need to know of k.
+func pressed(k Key, selected func() bool) askcheck.Key {
+	_, scrolls := scrollKey(k, 1)
+	a := askcheck.Key{Paste: k.Paste, Repeat: k.Repeat, Scrolls: scrolls}
+	a.Esc = !k.Paste && k.Mod == 0 && k.Code == KeyEsc
+	a.CtrlC = !k.Paste && !k.Repeat && k.Mod == ModCtrl && k.Code == 'c'
+	a.Elsewhere = (a.Esc || a.CtrlC) && selected()
+	return a
+}
+
+// checkQuestion tells the books what a frame of s, w×h cells inside, shows of
+// its question.
+func checkQuestion(b *askcheck.Book, s Screen, w, h int) {
+	texts := func(ls []Line) (out []string) {
+		for _, l := range ls {
+			out = append(out, l.Text())
+		}
+		return out
+	}
+	var above, all []string
+	if s.Question != nil && w > 0 && h > 1 {
+		above = texts(Layout(s, w, h)[:h-1])
+		// All of its rows: under more lines of a log than can show.
+		most := len(s.Question) + 2
+		for _, l := range s.Question {
+			most += len(l.Text())
+		}
+		mark := Line{{Text: "x", Role: RoleSelection}}
+		rows := Layout(Screen{Question: s.Question, Following: true, Log: slices.Repeat([]Line{mark}, most)}, w, most)[:most-1]
+		for len(rows) > 0 && len(rows[0]) == 1 && rows[0][0].Role == RoleSelection {
+			rows = rows[1:]
+		}
+		all = texts(rows)
+	}
+	b.Frame(texts(s.Question), above, all)
+}
+
 // checkModel draws m as a host would and checks what is drawn.
-func checkModel(t *testing.T, m *Model, w, h int, frame *Frame, sized bool) Screen {
+func checkModel(t *testing.T, m *Model, book *askcheck.Book, w, h int, frame *Frame, sized bool) Screen {
 	t.Helper()
 	s := m.Screen()
 	if s.Cursor < 0 || s.Cursor > len(s.Prompt.Text()) {
@@ -345,6 +391,11 @@ func checkModel(t *testing.T, m *Model, w, h int, frame *Frame, sized bool) Scre
 		}
 	}
 	iw, ih := frame.Inner(w, h)
+	if sized {
+		checkQuestion(book, s, iw, ih)
+	} else {
+		checkQuestion(book, s, 0, 0)
+	}
 	if sized && !s.Following && iw > 0 {
 		title, list := listRegion(s, iw, ih-1)
 		room := ih - 2 - len(list) // less the prompt and the marker
@@ -381,6 +432,30 @@ func (b session) log(k Kind, s string) session   { return append(b, keys{3, byte
 func (b session) write(w byte, s string) session { return append(b, keys{4, w}.lenText(s)...) }
 func (b session) run(line string) session        { return append(b, keys{6}.lenText(line)...) }
 func (b session) copied() session                { return append(b, 7) }
+func (b session) gone() session                  { return append(b, 8, 1) }
+func (b session) wait(ms int) session            { return append(b, 8, 2, byte(ms/4)) }
+func (b session) held(ks keys) session           { return append(append(b, 8, 3), ks...) }
+func (b session) hide() session                  { return append(b, 8, 4) } // or shows again
+
+// ask asks a question, with a Live if live, and one whose Done asks it again if
+// again. A text or body of more than 23 bytes is cut.
+func (b session) ask(text, body string, live bool) session { return b.asks(text, body, live, false) }
+func (b session) askTwice(text, body string) session       { return b.asks(text, body, false, true) }
+
+func (b session) asks(text, body string, live, again bool) session {
+	var flags byte
+	if live {
+		flags |= 1
+	}
+	if again {
+		flags |= 2
+	}
+	b = append(b, 8, 0)
+	for _, s := range []string{text, body} {
+		b = append(b, keys{}.lenText(s[:min(len(s), 23)])...)
+	}
+	return append(b, flags)
+}
 
 func (b session) size(w, h int, framed bool) session {
 	f := byte(0)
@@ -397,7 +472,8 @@ func (b session) mouse(a MouseAction, x, y, ms int) session {
 
 func (b keys) lenText(s string) []byte { return append(append(b, byte(len(s))), s...) }
 
-// FuzzModel plays a session: keys, pastes, mouse, output, resizes.
+// FuzzModel plays a session: keys, pastes, mouse, output, resizes, and
+// questions, which nobody may answer unseen or by accident.
 func FuzzModel(f *testing.F) {
 	enter, tab := keys{}.code(KeyEnter), keys{}.code(KeyTab)
 	// The menu, a completed argument, history and its search.
@@ -433,21 +509,47 @@ func FuzzModel(f *testing.F) {
 		f.Add([]byte(session{1}.size(12, 9, false).log(KindOutput, s).key(keys{}.paste(s)).write(1, s).size(5, 5, true).
 			mouse(MousePress, 1, 1, 1000).mouse(MouseDrag, 3, 3, 0).run("open " + s)))
 	}
+	// A question of more rows than fit: answered too soon, then unread, then
+	// read to its end and answered; and one dismissed with esc, unread.
+	long := "a\nb\nc\nd\ne\nf\ng\nh"
+	y, pgdown, end := keys{}.typed("y"), keys{}.code(KeyPgDown), keys{0, byte(KeyEnter - KeyEnd), 4} // ctrl+end
+	esc := keys{}.code(KeyEsc)
+	asked := session{1}.size(20, 6, false).ask("Delete?", long, false)
+	f.Add([]byte(asked.key(y).wait(500).key(y).key(pgdown).wait(500).key(y).key(end).key(y)))
+	f.Add([]byte(asked.key(y).wait(500).key(keys{}.code(KeyEnter)).held(y).key(keys{}.paste("y")).key(end).held(esc).key(y)))
+	f.Add([]byte(asked.key(esc).wait(500).key(esc).askTwice("Again?", "").wait(500).key(keys{}.typed("n")).key(y).wait(500).key(y)))
+	// A key 300 ms in starts the 400 ms again.
+	f.Add([]byte(session{1}.size(30, 8, false).ask("Delete?", "", false).wait(300).key(keys{}.typed("x")).wait(300).key(y).wait(500).key(y)))
+	// Turned down, gone by its Live, and one waiting behind it.
+	f.Add([]byte(session{1}.size(30, 8, true).ask("One?", "", true).ask("Two?", "", true).wait(500).key(keys{}.ctrl('c')).
+		wait(500).gone().key(y).wait(500).key(y).ask("Three?", "", true).gone().key(y)))
+	// Asked while the console is hidden, and before it has a size.
+	f.Add([]byte(session{1}.ask("Delete?", "", false).wait(500).key(y).size(20, 6, false).hide().ask("Sure?", "", false).
+		wait(500).key(y).wait(500).key(y).hide().key(y).wait(500).key(y).key(y)))
+	for _, s := range hostile {
+		f.Add([]byte(session{1}.size(9, 5, false).ask(s, s, false).wait(500).key(y).key(end).key(y)))
+	}
 	f.Fuzz(func(t *testing.T, data []byte) {
 		d := &feed{data}
-		m := fuzzModel(d.next()%4 != 0)
+		now := time.Unix(0, 0)
+		clock := func() time.Time { return now }
+		m := fuzzModel(d.next()%4 != 0, clock)
+		book := askBook(t, m, clock)
 		w, h, sized := 40, 12, false
 		var frame *Frame
 		writers := [2]io.Writer{m.Log.Writer(KindOutput), m.Log.Writer(KindError)}
-		now := time.Unix(0, 0)
-		s := checkModel(t, m, w, h, frame, sized)
+		hidden := false
+		press := func(k Key) {
+			book.Press(pressed(k, m.HasSelection), func() { m.Update(k) })
+		}
+		s := checkModel(t, m, book, w, h, frame, sized)
 		for range 200 {
 			if len(d.b) == 0 {
 				break
 			}
-			switch d.next() % 8 {
+			switch d.next() % 9 {
 			case 0, 1:
-				m.Update(d.key())
+				press(d.key())
 			case 2: // the pointer, a little outside the console too
 				now = now.Add(time.Duration(d.next()) * 4 * time.Millisecond)
 				m.Mouse(Mouse{Action: MouseAction(d.next() % 5), X: d.next()%(w+4) - 2, Y: d.next()%(h+4) - 2, Time: now}, s, w, h, frame)
@@ -467,8 +569,26 @@ func FuzzModel(f *testing.F) {
 			case 7:
 				m.TakeCopy()
 				m.DragPastEdge()
+			case 8:
+				switch d.next() % 5 {
+				case 0:
+					text, body, flags := d.text(), d.text(), d.next()
+					book.Ask(text, body, flags&1 != 0, flags&2 != 0)
+				case 1:
+					book.Gone()
+				case 2:
+					now = now.Add(time.Duration(d.next()) * 4 * time.Millisecond)
+				case 3:
+					k := d.key()
+					k.Repeat = true
+					press(k)
+				case 4:
+					hidden = !hidden
+				}
 			}
-			s = checkModel(t, m, w, h, frame, sized)
+			if !hidden {
+				s = checkModel(t, m, book, w, h, frame, sized)
+			}
 		}
 	})
 }

@@ -8,6 +8,7 @@ package main
 
 import (
 	"io"
+	"time"
 
 	"nimbleterminal.dev/ntconsole"
 	"nimbleterminal.dev/ntconsole/blocks"
@@ -110,6 +111,20 @@ func main() {
 	cp, copied := m.TakeCopy()
 	println(selText, selOK, cp, copied, m.HasSelection())
 	m.ClearSelection()
+
+	// A question, answered once it has been drawn and its time has passed.
+	now := time.Unix(0, 0)
+	asker, _ := ntconsole.New(ntconsole.Options{Prompt: "> ", Now: func() time.Time { return now }})
+	asker.SetSize(40, 8, nil)
+	asker.Ask(ntconsole.Question{Text: "Delete?", Body: "a.txt", Done: func(answer string) error {
+		println("answered", answer)
+		return nil
+	}})
+	text, asking := asker.Asking()
+	rows, scrolls := asker.Popup()
+	println(text, asking, rows, scrolls, ntconsole.RenderTerm(asker.Screen(), 40, 8, th))
+	now = now.Add(time.Second)
+	asker.Update(ntconsole.Key{Code: 'y', Text: "y"})
 
 	// The same console, with blocks.
 	con, err := blocks.New(ntconsole.Options{Prompt: "> "})
