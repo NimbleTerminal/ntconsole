@@ -1002,7 +1002,19 @@ func TestCtxRemote(t *testing.T) {
 	m.Run("hi")
 	mSubmit(m, "/nest") // a typed command that runs a remote line is still a typed one
 	mSubmit(m, "/who")
-	want := []string{"who false", "who true", "hi false", "hi true", "who true", "nest false", "who false"}
+	m.Run("/nest") // and a remote line that runs another is still remote after it
+	_ = m.Registry.Register(Command{Name: "boom", Run: func(*Ctx, Invocation) error { panic("boom") }})
+	func() {
+		defer func() {
+			if recover() == nil {
+				t.Error("boom did not panic")
+			}
+		}()
+		m.Run("/boom")
+	}()
+	mSubmit(m, "/who") // a panic in a remote line leaves nothing remote
+	want := []string{"who false", "who true", "hi false", "hi true", "who true", "nest false", "who false",
+		"who true", "nest true", "who false"}
 	if !slices.Equal(got, want) {
 		t.Errorf("got %q, want %q", got, want)
 	}

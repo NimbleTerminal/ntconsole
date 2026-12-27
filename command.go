@@ -31,7 +31,9 @@ type Ctx struct {
 
 // Remote reports whether the line being run came from [Model.Run] and not from
 // the prompt. It is for a command's Run and for OnText, while they run.
-// Without a Model it is false.
+// Without a Model it is false. Do not call it from a function given to
+// [Ctx.Go]: the line it would answer for is gone, and the call is a data race
+// with Run.
 func (c *Ctx) Remote() bool { return c != nil && c.remote }
 
 // Copy asks the host to put text on the clipboard, as a mouse selection
