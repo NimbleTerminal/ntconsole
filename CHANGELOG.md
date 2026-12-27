@@ -8,6 +8,8 @@ Added:
   prompt, so that a command can refuse it.
 - `Key.Repeat` is set while a held key repeats. `teaconsole.KeyFrom` sets it
   from Bubble Tea's `IsRepeat`, which only some terminals report.
+- `Screen.Question` holds the lines of a question. `Layout` draws them above the
+  prompt, in place of the list; a renderer that doesn't use `Layout` has to.
 
 ## v0.2.0 (2026-12-27)
 

@@ -193,12 +193,33 @@ func listCells(l Line, w int) []cell {
 	return append(row, nc...)
 }
 
+// questionRows returns all the rows of s.Question, wrapped to w cells.
+func questionRows(s Screen, w int) [][]cell {
+	var rows [][]cell
+	for _, l := range s.Question {
+		rows = append(rows, wrapMarked(cellsOf(l), 0, w)...)
+	}
+	return rows
+}
+
 // listRegion returns the popup above the prompt: the title row, nil when
 // there is none or no room for it, and the list rows. Together they are at
 // most listRows rows (menuRows with a title line) and at most spare rows.
 // A title needs a row of its own beside one list row. When the list has to
 // be cut it is windowed to keep the selected row, if any, in view.
+//
+// A question takes the popup's place: the rows are its own, at most spare of
+// them from s.questionTop, never past the last full page, and there is no title.
 func listRegion(s Screen, w, spare int) (title []cell, rows []Line) {
+	if s.Question != nil {
+		all := questionRows(s, w)
+		n := max(0, min(len(all), spare))
+		top := max(0, min(s.questionTop, len(all)-n))
+		for _, cs := range all[top : top+n] {
+			rows = append(rows, lineOfCells(cs))
+		}
+		return nil, rows
+	}
 	most := min(spare, listRows)
 	if s.ListTitle != nil {
 		most = min(spare, menuRows)
@@ -238,11 +259,12 @@ func listRegion(s Screen, w, spare int) (title []cell, rows []Line) {
 // and wrapped by display width; when the view is scrolled back its last row
 // is a "more below" marker. When Screen.ListTitle is set (the slash menu) it
 // is drawn, padded to the full width, above the list rows, and the popup may
-// be twelve rows rather than six. It is the cell renderers' layout: RenderTerm
-// (terminal) and tinyconsole (TinyBubbles) both draw these rows. Wrapping and
-// the prompt's scroll are renderer work and happen here, never in the Model's
-// text or its Screen; the Model calls this code to place the mouse and to
-// scroll by rows.
+// be twelve rows rather than six. When Screen.Question is set its lines are
+// drawn there instead, wrapped, in as many rows as they need and there are. It
+// is the cell renderers' layout: RenderTerm (terminal) and tinyconsole
+// (TinyBubbles) both draw these rows. Wrapping and the prompt's scroll are
+// renderer work and happen here, never in the Model's text or its Screen; the
+// Model calls this code to place the mouse and to scroll by rows.
 func Layout(s Screen, w, h int) []Line {
 	out, _ := layoutRows(s, w, h)
 	return out

@@ -81,4 +81,6 @@ for y, row := range ntconsole.LayoutFramed(con.Screen(), w, h, frame) {
 
 The two renderers above are built on it, and so is the mouse, so a click lands on what was drawn.
 
+A screen's `Question` holds the lines of a question being asked. `Layout` wraps them and draws them above the prompt, in place of the list and its title. A renderer that doesn't use `Layout` has to draw them itself.
+
 To draw something of your own above the prompt in place of the log, take `con.PromptScreen()`, which has the prompt and the open menu, and set its `Log`.

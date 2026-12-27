@@ -262,6 +262,8 @@ func FuzzLayout(f *testing.F) {
 	for i, s := range hostile {
 		f.Add(s, s, s, s, i, uint8(i*7), uint8(i*2), uint8(i))
 	}
+	// A question taller than the room, scrolled from above its start.
+	f.Add("Delete the level?\n\na.txt\nb.txt", "y yes", "", "", -1, uint8(12), uint8(5), uint8(16|4))
 	f.Fuzz(func(t *testing.T, log, prompt, label, title string, cursor int, w, h, flags uint8) {
 		s := Screen{
 			Following: flags&1 != 0,
@@ -276,6 +278,12 @@ func FuzzLayout(f *testing.F) {
 		}
 		if flags&2 != 0 {
 			s.ListTitle = Line{{Text: title, Role: RoleAccent}}
+		}
+		if flags&16 != 0 {
+			for _, l := range strings.SplitN(log, "\n", 20) {
+				s.Question = append(s.Question, Line{{Text: l, Role: RoleAccent}})
+			}
+			s.questionTop = cursor
 		}
 		var frame *Frame
 		if flags&4 != 0 {

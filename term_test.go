@@ -4,6 +4,7 @@ package ntconsole
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 	"testing"
 
@@ -515,4 +516,33 @@ func TestLooseMarksAfterInvalidByte(t *testing.T) {
 		t.Errorf("the prompt's row is %+q", got)
 	}
 	checkRows(t, rows, 12, 5)
+}
+
+func TestLayoutQuestion(t *testing.T) {
+	line := func(text string) Line { return Line{{Text: text}} }
+	s := Screen{
+		Following: true, Log: []Line{line("one"), line("two")}, List: []Line{line("a list")}, ListTitle: line("a title"),
+		Question: []Line{{{Text: "Delete the level?", Role: RoleAccent}}, line("a.txt"), {}, line("b.txt")},
+		Prompt:   line("y yes · n no "), Cursor: len("y yes · n no "),
+	}
+	for _, c := range []struct {
+		name      string
+		w, h, top int
+		want      []string
+	}{
+		{"it fits, over the list", 20, 6, 0, []string{"two", "Delete the level?", "a.txt", "", "b.txt", "y yes · n no"}},
+		{"it opens at its start", 20, 4, 0, []string{"Delete the level?", "a.txt", "", "y yes · n no"}},
+		{"it stops at its end", 20, 4, 9, []string{"a.txt", "", "b.txt", "y yes · n no"}},
+		{"it wraps", 13, 7, 0, []string{"two", "Delete the", "level?", "a.txt", "", "b.txt", "yes · n no"}},
+		{"no room", 20, 1, 0, []string{"y yes · n no"}},
+	} {
+		s.questionTop = c.top
+		var got []string
+		for _, l := range Layout(s, c.w, c.h) {
+			got = append(got, strings.TrimSpace(l.Text()))
+		}
+		if !slices.Equal(got, c.want) {
+			t.Errorf("%s: got %q, want %q", c.name, got, c.want)
+		}
+	}
 }

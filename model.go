@@ -447,19 +447,25 @@ func (m *Model) acceptSearch() {
 // false while the view is scrolled back. List holds the completion rows, nil
 // when it is closed. While the slash menu or its argument popup is open List
 // holds its rows (one muted row when there is nothing to list) and ListTitle
-// its title line; ListTitle is nil otherwise. Cursor is a byte offset into Prompt.Text().
+// its title line; ListTitle is nil otherwise. Question holds the lines of the
+// question being asked, unwrapped, nil for none; while it is set they are drawn
+// above the prompt, and List and ListTitle are not.
+// Cursor is a byte offset into Prompt.Text().
 // The mouse selection's part of the log lines is in RoleSelection.
 type Screen struct {
 	Log       []Line
 	Following bool
 	List      []Line
 	ListTitle Line
+	Question  []Line // the question being asked, drawn above the prompt in place of a list; nil for none
 	Prompt    Line
 	Cursor    int
 
 	logIDs   []int // the log's id of each line of Log (see Log.textAt), for Model.Mouse
 	logMarks []int // the bytes at the start of each line of Log drawn on every wrapped row
 	lastRows int   // the rows of Log's last line to draw, for a view scrolled back into it; 0 for all
+
+	questionTop int // the rows of the question scrolled off at the top
 }
 
 // logMark is the bytes at the start of s.Log[i] drawn again on each row it
