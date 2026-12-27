@@ -18,9 +18,13 @@ const askSettle = 400 * time.Millisecond
 
 // Question is something to ask, answered with one key.
 //
-// Control sequences, control characters, text-direction characters and the
-// invisible tag characters (U+E0000 to U+E007F) are removed from what is shown,
-// so that a file's name cannot disguise what is asked.
+// What is shown is plain text. A control sequence is removed with all that is
+// in it. One that is not ended on its line loses only its start, so it hides
+// nothing that follows. Control characters, text-direction characters and the
+// invisible tag characters (U+E0000 to U+E007F) are removed too, and other
+// characters without a width, such as U+200B, are not drawn. None of that leaves
+// a sign, so a program that asks about text from elsewhere, and must show all of
+// it, escapes it first, as fmt's %q does.
 type Question struct {
 	// Text is what is asked, and what the log keeps. It wraps, and its line
 	// breaks become spaces.
@@ -33,6 +37,9 @@ type Question struct {
 	// Label is shown, or ID if it is empty. Nil means yes (y) and no (n or
 	// esc), with the IDs "yes" and "no". An answer that is disabled or has no
 	// keys is not offered.
+	//
+	// The answer that has esc is given before the question has been read to its
+	// end. So give esc only to an answer that does nothing.
 	Answers Actions
 	// Done is called with the ID of the answer, or "" when the question was
 	// dismissed. An error it returns is logged as a command's is. It runs in
@@ -42,6 +49,9 @@ type Question struct {
 	// console calls it before drawing the question and before taking a key for
 	// it. Once it returns false the question goes away, and Done is not called.
 	// After a change that no key caused, call [Log.Wake] to have it looked at.
+	//
+	// Live must not call the Model, as Asking, Busy, Popup and Screen all call
+	// Live.
 	Live func() bool
 }
 
@@ -67,11 +77,11 @@ type asked struct {
 }
 
 func newAsked(q Question) *asked {
-	a := &asked{lines: []string{cleanText(cells.OneLine(q.Text))}, done: q.Done, live: q.Live}
+	a := &asked{lines: []string{cleanLine(q.Text)}, done: q.Done, live: q.Live}
 	if q.Body != "" {
 		body := strings.ReplaceAll(strings.ReplaceAll(q.Body, "\r\n", "\n"), "\r", "\n")
 		for _, l := range strings.Split(strings.TrimSuffix(body, "\n"), "\n") {
-			a.lines = append(a.lines, cleanText(l))
+			a.lines = append(a.lines, cleanLine(l))
 		}
 	}
 	answers := q.Answers
@@ -85,13 +95,113 @@ func newAsked(q Question) *asked {
 		if c.Label == "" {
 			c.Label = c.ID
 		}
-		c.Label = cleanText(cells.OneLine(c.Label))
+		c.Label = cleanLine(c.Label)
 		a.answers = append(a.answers, c)
 	}
 	return a
 }
 
-// cleanText is one line of text without what could disguise it.
+// cleanLine is s as one line, without what could disguise it.
+func cleanLine(s string) string { return cleanText(cells.OneLine(dropSequences(s))) }
+
+// dropSequences takes the control sequences out of s. Of one that is not ended
+// it takes only the introducer: a terminal, and [cells.Sanitize], would hide all
+// that follows.
+func dropSequences(s string) string {
+	var b strings.Builder
+	b.Grow(len(s))
+	for s != "" {
+		if n := sequence(s); n > 0 {
+			s = s[n:]
+			continue
+		}
+		r, n := utf8.DecodeRuneInString(s)
+		b.WriteRune(r) // U+FFFD for a bad byte, which must not join another
+		s = s[n:]
+	}
+	return b.String()
+}
+
+// The C1 controls that begin or end a control sequence. ESC and the byte 0x40
+// below one mean the same: ESC [ is c1CSI.
+const (
+	c1DCS = 0x90
+	c1SOS = 0x98
+	c1CSI = 0x9b
+	c1ST  = 0x9c // the end of a DCS, SOS, OSC, PM or APC
+	c1OSC = 0x9d
+	c1PM  = 0x9e
+	c1APC = 0x9f
+)
+
+const escape = 0x1b
+
+// introduces reports whether c, which is not part of a longer character, begins
+// a control sequence.
+func introduces(c byte) bool {
+	switch c {
+	case escape, c1DCS, c1SOS, c1CSI, c1OSC, c1PM, c1APC:
+		return true
+	}
+	return false
+}
+
+// sequence returns how many bytes to drop at the start of s, 0 if no control
+// sequence begins there: all of one that is ended, or else its introducer. It
+// looks no further than the next introducer or line break.
+func sequence(s string) int {
+	if !introduces(s[0]) {
+		return 0
+	}
+	kind, intro := s[0], 1
+	if kind == escape && len(s) > 1 && s[1] < 0x60 && introduces(s[1]+0x40) {
+		kind, intro = s[1]+0x40, 2
+	}
+	at := intro
+	span := func(lo, hi byte) { // passes any bytes from lo to hi
+		for at < len(s) && s[at] >= lo && s[at] <= hi {
+			at++
+		}
+	}
+	final := byte('@')
+	switch kind {
+	case c1CSI:
+		span('0', '?')
+	case escape:
+		final = '0'
+	default:
+		if n := stringEnd(s[intro:], kind); n > 0 {
+			return intro + n
+		}
+		return intro
+	}
+	span(' ', '/')
+	if at < len(s) && s[at] >= final && s[at] <= '~' {
+		return at + 1
+	}
+	return intro
+}
+
+// stringEnd returns where the string of a sequence of this kind ends in s, past
+// its terminator; 0 if it is not ended.
+func stringEnd(s string, kind byte) int {
+	for i := 0; i < len(s); {
+		r, n := utf8.DecodeRuneInString(s[i:])
+		switch {
+		case s[i] == c1ST, r == c1ST, r == '\a' && kind == c1OSC:
+			return i + n
+		case strings.HasPrefix(s[i:], "\x1b\\"):
+			return i + 2
+		case introduces(s[i]), r == '\n', r == '\r', r == 0x18, r == 0x1a: // the last two cancel it
+			return 0
+		}
+		i += n
+	}
+	return 0
+}
+
+// cleanText is one line of text, whose control sequences have been dropped,
+// without what could disguise it.
 func cleanText(s string) string {
 	return strings.Map(func(r rune) rune {
 		switch {
@@ -121,15 +231,14 @@ func (q *asked) screenLines() []Line {
 // answer finds the answer that k gives. A capital letter counts as the small
 // one, unless an answer has the capital as a key of its own.
 func (q *asked) answer(k Key) (Action, bool) {
+	if len(splitGraphemes(k.Text)) > 1 {
+		return Action{}, false // text that arrived at once, even if it spells a key's name
+	}
 	typed := printable(k)
 	if k.Text == "" && k.Mod&ModShift != 0 {
 		typed = strings.ToUpper(typed)
 	}
-	names := []string{typed, k.String(), strings.ToLower(typed)}
-	if utf8.RuneCountInString(typed) > 1 {
-		names = names[:1] // text that arrived at once, and not a key's name
-	}
-	for _, name := range names {
+	for _, name := range []string{typed, k.String(), strings.ToLower(typed)} {
 		if name == "" {
 			continue
 		}
@@ -147,7 +256,9 @@ func (q *asked) answer(k Key) (Action, bool) {
 //
 // A key answers only once the last row of the question has been drawn and it has
 // shown for 400 ms with no key pressed. So the Model has to know its size: see
-// [Model.SetSize]. Ask belongs to the UI goroutine, as Update does.
+// [Model.SetSize]. Esc does not wait for the last row: after the 400 ms it gives
+// the answer that has esc, or else dismisses the question. Ctrl+c dismisses it at
+// any time. Ask belongs to the UI goroutine, as Update does.
 func (m *Model) Ask(q Question) { m.questions = append(m.questions, newAsked(q)) }
 
 // Asking returns the text of the question showing, if there is one. A program
@@ -323,7 +434,7 @@ func (m *Model) questionPrompt(q *asked) Line {
 		key(keyNames[KeyPgDown], strconv.Itoa(r.below())+" more")
 	}
 	for _, a := range q.answers {
-		key(cleanText(a.Keys[0]), a.Label)
+		key(cleanLine(a.Keys[0]), a.Label)
 	}
 	add(" ", RoleNormal)
 	return l
@@ -369,11 +480,9 @@ func (m *Model) answered(q *asked, id, label string) {
 	m.shown = nil
 	m.Log.follow()
 	m.Log.Add(KindInfo, q.text()+" "+label)
+	var err error
 	if q.done != nil {
-		if err := q.done(id); err != nil {
-			m.Log.Add(KindError, m.errorText(err))
-		}
+		err = q.done(id)
 	}
-	m.out.flush()
-	m.errw.flush()
+	m.finish(err)
 }

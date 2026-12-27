@@ -290,6 +290,7 @@ func (m *Model) remoteMark() string {
 
 // run runs one line.
 func (m *Model) run(text string) {
+	var err error
 	switch {
 	case m.opts.Slash && !strings.HasPrefix(text, "/"):
 		if m.OnText != nil && strings.TrimSpace(text) != "" {
@@ -300,9 +301,16 @@ func (m *Model) run(text string) {
 		if m.opts.Slash {
 			line = text[1:]
 		}
-		if err := m.Registry.Dispatch(m.ctx, line); err != nil {
-			m.Log.Add(KindError, m.errorText(err))
-		}
+		err = m.Registry.Dispatch(m.ctx, line)
+	}
+	m.finish(err)
+}
+
+// finish logs the error of the program's code that has run, if any, and the
+// output that it did not end with a newline.
+func (m *Model) finish(err error) {
+	if err != nil {
+		m.Log.Add(KindError, m.errorText(err))
 	}
 	m.out.flush()
 	m.errw.flush()

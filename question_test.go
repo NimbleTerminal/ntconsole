@@ -107,6 +107,11 @@ func TestNoAnswerUntilAllOfItWasDrawn(t *testing.T) {
 					"nothing": func(*asker, int) {},
 					"output":  func(a *asker, i int) { a.Log.Add(KindOutput, fmt.Sprint("line ", i)) },
 					"cleared": func(a *asker, _ int) { a.Run("/clear") },
+					"scrolled back": func(a *asker, i int) {
+						if _, following := a.Log.Lines(); following && len(a.got) == 0 {
+							t.Fatalf("%v, step %d: the log is not scrolled back", size, i)
+						}
+					},
 					"resized": func(a *asker, i int) { a.h = size[1] + i%2; a.SetSize(a.w, a.h, f) },
 					"narrowed": func(a *asker, i int) { // a few times: each goes back to its start
 						if i < 4 {
@@ -116,6 +121,10 @@ func TestNoAnswerUntilAllOfItWasDrawn(t *testing.T) {
 					},
 				} {
 					a := newAsker(t, size[0], size[1], f)
+					if name == "scrolled back" {
+						a.Log.Add(KindOutput, strings.Join(numberedLines(99), "\n"))
+						a.Log.ScrollBy(-50)
+					}
 					a.ask(q[0], q[1])
 					seen := false
 					for i := 0; len(a.got) == 0; i++ {
@@ -215,6 +224,9 @@ func TestAskKeys(t *testing.T) {
 		{"ctrl+y", nil, Key{Code: 'y', Mod: ModCtrl}, nothing},
 		{"a paste", nil, Key{Text: "y", Paste: true}, nothing},
 		{"several characters at once", nil, Key{Code: 'y', Text: "yes, all"}, nothing},
+		{"text that spells esc", nil, Key{Text: "esc"}, nothing},
+		{"text that spells enter", Actions{{ID: "go", Keys: []string{"enter"}}}, Key{Text: "enter"}, nothing},
+		{"one character of two runes", Actions{{ID: "go", Keys: []string{"e\u0301"}}}, Key{Code: 'e', Text: "e\u0301"}, "go"},
 		{"y repeating", nil, Key{Code: 'y', Text: "y", Repeat: true}, nothing},
 		{"esc repeating", nil, Key{Code: KeyEsc, Repeat: true}, nothing},
 		{"ctrl+c repeating", nil, Key{Code: 'c', Mod: ModCtrl, Repeat: true}, nothing},
@@ -566,6 +578,39 @@ func TestAskScrolls(t *testing.T) {
 	}
 }
 
+// Turned a notch a frame, the wheel passes no row that was not drawn.
+func TestWheelShowsEveryRow(t *testing.T) {
+	want := []string{"Delete?"}
+	for i := range 11 {
+		want = append(want, fmt.Sprint("row ", i+1))
+	}
+	for _, c := range []struct {
+		w, h  int
+		frame *Frame
+	}{{40, 2, nil}, {40, 3, nil}, {40, 4, nil}, {40, 8, nil}, {12, 5, &Frame{}}} {
+		a := newAsker(t, c.w, c.h, c.frame)
+		a.ask(want[0], strings.Join(want[1:], "\n"))
+		seen := map[string]bool{}
+		for i := 0; len(a.got) == 0; i++ {
+			if i == 50 {
+				t.Fatalf("%d×%d: it can never be answered", c.w, c.h)
+			}
+			s := a.Screen()
+			for _, l := range LayoutFramed(s, c.w, c.h, c.frame) {
+				seen[strings.Trim(l.Text(), "│ ")] = true
+			}
+			a.wait(400)
+			a.typed("y")
+			a.Mouse(Mouse{Action: MouseWheelDown, X: 1, Y: 1}, s, c.w, c.h, c.frame)
+		}
+		for _, row := range want {
+			if !seen[row] {
+				t.Errorf("%d×%d: answered, and %q was never drawn", c.w, c.h, row)
+			}
+		}
+	}
+}
+
 // The rows kept between frames are what the layout makes of the lines, also at
 // another width, and a program that changes what it is given changes only that.
 func TestAskKeepsItsRows(t *testing.T) {
@@ -760,6 +805,111 @@ func TestAskText(t *testing.T) {
 	}
 	if got := s2.Prompt.Text(); got != "o ok then " {
 		t.Errorf("the prompt's row is %+q", got)
+	}
+}
+
+// questionLines are the lines shown for body, without the text's.
+func questionLines(t *testing.T, body string) []string {
+	t.Helper()
+	a := newAsker(t, 80, 24, nil)
+	a.ask("", body)
+	var lines []string
+	for _, l := range a.Screen().Question[1:] {
+		lines = append(lines, l.Text())
+	}
+	return lines
+}
+
+// A control sequence that is not ended hides nothing: only its start goes.
+func TestAskUnendedSequence(t *testing.T) {
+	const want = `Delete "foo"? It has 3 saved games.`
+	for _, start := range []string{
+		"\x1b]", "\x1bP", "\x1bX", "\x1b^", "\x1b_", "\x1b[",
+		"\x9d", "\x90", "\x98", "\x9e", "\x9f", "\x9b",
+		"\u009d", "\u0090", "\u0098", "\u009e", "\u009f", "\u009b",
+	} {
+		s := `Delete "foo` + start + `"? It has 3 saved games.`
+		a := newAsker(t, 60, 8, nil)
+		a.ask(s, s)
+		if rows := a.draw()[5:7]; rows[0] != want || rows[1] != want {
+			t.Errorf("%+q is drawn as %q", start, rows)
+		}
+		a.wantAsking(t, start, want)
+		a.ready()
+		a.typed("y")
+		if got := a.logged(); !slices.Equal(got, []string{"info:" + want + " yes"}) {
+			t.Errorf("%+q is logged as %q", start, got)
+		}
+	}
+	for s, want := range map[string]string{
+		// Ended: it goes whole.
+		"a\x1b[31mb":             "ab",
+		"a\x1b[?25;1$pb":         "ab",
+		"a\x9b1mb":               "ab",
+		"a\x1b(Bb":               "ab",
+		"a\x1bcb":                "ab",
+		"a\x1b]0;title\ab":       "ab",
+		"a\x1b]0;title\x1b\\b":   "ab",
+		"a\x1b]0;title\u009cb":   "ab",
+		"a\x1b]0;\u2713 done\ab": "ab", // with the byte of an 8-bit end in it
+		"a\x9d0;title\x9cb":      "ab",
+		"a\x1bPq#0\x1b\\b":       "ab",
+		"a\x1b_x\x1b\\b":         "ab",
+		// Broken off by something else.
+		"a\x1b]0;x\x1b[mb": "a0;xb",
+		"a\x1b]0;x\x18b":   "a0;xb",
+		"a\x1b]0;x\x9d1;y": "a0;x1;y",
+		"a\x1b_x\ab":       "axb", // only that of ESC ] ends with a bell
+		"a\x1b[12":         "a12",
+		"a\x1b[1é":         "a1é",
+		"a\x1b(":           "a(",
+		"a\x1b":            "a",
+		"a\x1b\u06ccb":     "a\u06ccb",
+		"a\x1b\x1b[mb":     "ab",
+		// Its pieces do not make another one, or a character to drop.
+		"\x1b\x1b[m]0;x":        "]0;x",
+		"\xe2\x80\x1b[m\xaeabc": "\ufffd\ufffd\ufffdabc",
+	} {
+		if got := questionLines(t, s); !slices.Equal(got, []string{want}) {
+			t.Errorf("%+q is shown as %+q, want %+q", s, got, want)
+		}
+	}
+}
+
+// No control sequence takes text from the next line.
+func TestAskSequenceEndsWithItsLine(t *testing.T) {
+	for _, br := range []string{"\n", "\r\n", "\r"} {
+		s := "a\x1b]0;x" + br + "rm -rf /\a end"
+		if got := questionLines(t, s); !slices.Equal(got, []string{"a0;x", "rm -rf / end"}) {
+			t.Errorf("%+q is shown as %q", s, got)
+		}
+		a := newAsker(t, 60, 8, nil)
+		a.ask(s, "")
+		a.wantAsking(t, "text", "a0;x rm -rf / end")
+		s = "a\x1b[3" + br + "1mb"
+		if got := questionLines(t, s); !slices.Equal(got, []string{"a3", "1mb"}) {
+			t.Errorf("%+q is shown as %q", s, got)
+		}
+	}
+	starts := append([]string{"\x1b", "\x1b[1", "\x1b]0;", "\x9d", "\x1bP", "\x1b(", "\xe2\x9d"}, hostile...)
+	for _, first := range starts {
+		for _, second := range starts {
+			second = strings.NewReplacer("\r", "", "\n", "").Replace(second)
+			second += "é" // which ends no sequence
+			got := questionLines(t, "x"+first+"\n"+second)
+			if alone := questionLines(t, second); got[len(got)-1] != alone[0] {
+				t.Errorf("after %+q, %+q is shown as %+q, want %+q", first, second, got[len(got)-1], alone[0])
+			}
+		}
+	}
+}
+
+// A text made of nothing but starts of sequences is read once, not once for
+// each: read each time to its end, this one would take minutes.
+func TestAskManyUnendedSequences(t *testing.T) {
+	for _, start := range []string{"\x9d", "\x1b]", "\x1b_a", "\x9b", "\x1b["} {
+		a := newAsker(t, 80, 24, nil)
+		a.ask("", strings.Repeat(start, 1<<20))
 	}
 }
 

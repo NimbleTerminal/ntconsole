@@ -12,6 +12,8 @@ weight: 100
 - **Only the editing keys can be changed.** Those for history, completion and scrolling are fixed.
 - **`Int` and `Float` errors count arguments from 0.** The first argument is "argument 0". Return an error of your own where that would confuse people.
 - **A question needs `SetSize`.** Until the console knows its size, only ctrl+c does anything to one, and the prompt's row says why.
+- **A long question can be answered without all of it having been drawn.** What counts is its last row, and ctrl+end, several scrolling keys between two frames, or a flick on a trackpad can jump to that over rows that were never drawn.
+- **A question does not show what was removed from it.** A control sequence that is ended goes with all that is in it, which can be any text, so a program that must show a name with one in it escapes the name first, as `%q` does. One that is not ended on its line loses only its start. Characters without a width are not drawn either.
 - **A key that is held down can answer a question,** if it was pressed in the last moment before the question showed and the terminal does not report repeats. The first repeat comes about half a second later, and looks like a new press. Those after it come too quickly to answer.
 - **A copy may not arrive.** Some terminals refuse to let a program write the clipboard, and none say so.
 - **The image renderer draws one character to a cell.** An emoji or a wide or combined character shows its first part only, though the columns still line up. The terminal renderer handles them whole.

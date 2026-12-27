@@ -163,11 +163,11 @@ deleted Two Rooms
 `Ask` returns at once, so what depends on the answer goes in `Done`. It is called where `Run` is, may do what `Run` may, and an error it returns is logged. Its argument is the ID of the answer, or `""` if the question was dismissed.
 
 - `Body` is more to read, shown under `Text`: the files that would go, say. It keeps its line breaks and is not logged.
-- `Answers` replaces yes and no. Each has an `ID` for `Done`, the `Keys` that choose it and a `Label`. One with `Disabled` set is not offered.
-- `Live` says whether the question still wants an answer. Once it returns false, the question goes away and `Done` is not called.
+- `Answers` replaces yes and no. Each has an `ID` for `Done`, the `Keys` that choose it and a `Label`. One with `Disabled` set is not offered. Give `esc` only to an answer that does nothing, because it does not wait for the question to be read.
+- `Live` says whether the question still wants an answer. Once it returns false, the question goes away and `Done` is not called. It must not use the console itself.
 - A question asked while another shows waits its turn. The program can ask too, with `con.Ask`.
 
-A key answers only after the whole question has been shown, so one that is too long for the console has to be scrolled to its end first. It also has to have been there for 400 ms with no key pressed, so that a key meant for something else does not answer it. The [keys]({{< relref "keys#questions" >}}) are the same in every program. What the program has to do is under [Questions]({{< relref "hosting#questions" >}}).
+But for esc and ctrl+c, a key answers only after the end of the question has been shown, so one that is too long for the console has to be scrolled there first. It also has to have been there for 400 ms with no key pressed, so that a key meant for something else does not answer it. The [keys]({{< relref "keys#questions" >}}) are the same in every program. What the program has to do is under [Questions]({{< relref "hosting#questions" >}}).
 
 ## Help
 

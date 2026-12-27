@@ -59,7 +59,7 @@ While a [question]({{< relref "commands#asking-before-doing-it" >}}) shows, it h
 
 | Keys | Do |
 | --- | --- |
-| the key of an answer | answer, once all of the question has been shown; a capital counts as the small letter, unless it has an answer of its own |
+| the key of an answer | answer, once the end of the question has been shown; a capital counts as the small letter, unless it has an answer of its own |
 | esc | drop a selection; or else give the answer that has esc, or dismiss the question, read to its end or not |
 | ctrl+c | copy a selection; or else dismiss the question, at any time |
 | those for scrolling | scroll the question if it does not fit, or else the log |
@@ -77,7 +77,7 @@ The line being typed comes back afterwards, with its menu, list or search.
 | double click | selects a word, including one like `maps/hall-2.txt` |
 | triple click | selects the whole line, however many rows it wraps onto |
 | release | copies the selection |
-| wheel | scrolls three rows, of a question if one shows that does not fit |
+| wheel | scrolls three rows; if a question shows that does not fit, it scrolls that, and by no more than a page |
 | esc, or a click on the prompt | drops the selection |
 
 A selection stays on its text through scrolling, resizing and new output.

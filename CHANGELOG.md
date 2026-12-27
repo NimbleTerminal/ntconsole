@@ -7,8 +7,9 @@ Added:
 - `Ctx.Remote` reports whether a line came from `Model.Run` and not from the
   prompt, so that a command can refuse it.
 - `Ctx.Ask` and `Model.Ask` ask a `Question` at the prompt, which one key
-  answers: yes and no, or answers of your own. No key answers it until all of
-  it has been shown, or in the first 400 ms. It needs `Model.SetSize`.
+  answers: yes and no, or answers of your own. A key answers once the
+  question's last row has been drawn and 400 ms have passed without a key. Esc
+  waits only for the 400 ms, and ctrl+c for neither. It needs `Model.SetSize`.
   `Model.Asking` returns the question that shows, `Model.Popup` how many rows
   are taken above the prompt, and `Options.Now` is a clock for tests.
 - `Key.Repeat` is set while a held key repeats, so that it doesn't answer a

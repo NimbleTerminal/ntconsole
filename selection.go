@@ -239,7 +239,8 @@ func (m *Model) Mouse(ev Mouse, s Screen, w, h int, f *Frame) bool {
 		if ev.Action == MouseWheelUp {
 			delta = -wheelStep
 		}
-		if !m.scrollQuestion(func(int) int { return delta }) {
+		// No more than a page of a question, or rows of it would never be drawn.
+		if !m.scrollQuestion(func(page int) int { return max(-page, min(delta, page)) }) {
 			m.scrollRows(s, iw, ih, delta)
 		}
 		return true
