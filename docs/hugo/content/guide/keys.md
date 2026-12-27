@@ -107,6 +107,8 @@ While browsing, one block is marked, and the prompt's row shows the keys that wo
 | pgup, pgdown, ctrl+home, ctrl+end | scroll |
 | anything else | goes back to the prompt, which gets the key; a search that was open there ends |
 
+A [question](#questions) that shows ends browsing, and has all of these keys but ctrl+t. The block stays marked.
+
 The mouse adds:
 
 | Action | Does |

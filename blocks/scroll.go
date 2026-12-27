@@ -103,16 +103,17 @@ func (c *Console) scrollKeys(k ntconsole.Key) bool {
 func page(room int) int { return max(1, room-1) }
 
 // roomNow is room for the prompt as it is, or as it will be once the command
-// that is running has ended: a menu it was entered from is still open now.
-// The feed must not be locked.
+// that is running has ended: a menu it was entered from is still open now. It
+// does not count as showing a question. The feed must not be locked.
 func (c *Console) roomNow() int {
 	c.Feed.mu.Lock()
 	c.notice()
 	c.Feed.mu.Unlock()
-	if c.entered || c.mark.on { // browsing hides a menu
+	if _, asking := c.Asking(); !asking && (c.mark.on || c.entered && !c.asked) { // browsing hides a menu
 		return c.h - 1
 	}
-	return c.room(c.PromptScreen())
+	rows, _ := c.Popup()
+	return max(0, c.h-1-rows)
 }
 
 // lastRow is the last row shown; ok is false when nothing is.

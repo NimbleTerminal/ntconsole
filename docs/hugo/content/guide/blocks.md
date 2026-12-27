@@ -29,7 +29,7 @@ con, _ := blocks.New(ntconsole.Options{Prompt: "> ", Slash: true})
 
 It has the `Model` inside it, so commands, the menu, history, `remote` and both renderers work as before. What is written to the log shows as plain text, in order with the blocks. Two things to know:
 
-- **Call `con.SetSize` before the first frame,** and when the size changes. Until then only the prompt shows, because blocks cannot be wrapped before the width is known.
+- **Call `con.SetSize` before the first frame,** and when the size changes. Until then only the prompt shows, because blocks cannot be wrapped before the width is known, and no question can be answered.
 - **Give keys and mouse events to the console,** not to `con.Model`, which knows nothing of blocks.
 
 ## Adding a block
@@ -103,6 +103,8 @@ Alt+up, or ctrl+o, leaves the prompt and marks the newest block. From there the 
 
 In the middle of a long block, this first shows the block's title. The view returns to where you were reading when you go into the block's lines or leave, unless you scrolled or marked something else.
 
+A [question]({{< relref "commands#asking-before-doing-it" >}}) ends browsing, and the keys for it do nothing until it is answered. The block stays marked.
+
 `con.Busy()` is true while browsing and while a block is marked. Check it before you use esc for something of your own, as in [Putting it in a game]({{< relref "hosting#esc" >}}).
 
 ## Doing something with a block
@@ -114,6 +116,27 @@ b, ok := a.con.Marked()
 if !ok {
 	return errors.New("mark a step first: alt+up, up and down, then type /retry")
 }
+```
+
+A command that asks first calls `Marked` before it does, and keeps the block. When the answer comes the line has run, and the mark is gone:
+
+```go
+Run: func(ctx *ntconsole.Ctx, inv ntconsole.Invocation) error {
+	b, ok := con.Marked()
+	if !ok {
+		return errors.New("mark a step first, with alt+up")
+	}
+	ctx.Ask(ntconsole.Question{
+		Text: fmt.Sprintf("Skip %q?", b.Info().Title),
+		Done: func(answer string) error {
+			if answer == "yes" {
+				b.Update(func(i *blocks.Info) { i.State = blocks.Skipped })
+			}
+			return nil
+		},
+	})
+	return nil
+},
 ```
 
 `Marked` also works for a key of your own in `Options.Reserved`.

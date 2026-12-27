@@ -17,6 +17,9 @@ Added:
   only some terminals report.
 - `Screen.Question` holds the lines of a question. `Layout` draws them above the
   prompt, in place of the list; a renderer that doesn't use `Layout` has to.
+- A `blocks.Console` asks questions too. One that shows ends browsing, takes
+  its rows from the blocks, and has the keys but for ctrl+t, a selection's and,
+  if it fits, those for scrolling.
 
 ## v0.2.0 (2026-12-27)
 

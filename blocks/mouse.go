@@ -66,7 +66,7 @@ const (
 func (c *Console) drawnAs(s ntconsole.Screen) *drawn {
 	for i := range c.frames {
 		d := c.frames[(c.frame-i+len(c.frames))%len(c.frames)]
-		if d != nil && len(d.s.Log) == len(s.Log) && d.s.Following == s.Following && (len(s.Log) == 0 || &d.s.Log[0] == &s.Log[0]) {
+		if d != nil && len(d.s.Log) == len(s.Log) && len(d.s.Question) == len(s.Question) && d.s.Following == s.Following && (len(s.Log) == 0 || &d.s.Log[0] == &s.Log[0]) {
 			return d
 		}
 	}
@@ -262,7 +262,8 @@ func markSelected(rows []row, start, end point) {
 // is under it, if there is anything, and more clicks there in quick succession
 // do nothing. A click on the "more below" marker goes to the newest. A drag, a
 // double and a triple click select text, titles included, and the wheel
-// scrolls. Any press ends browsing.
+// scrolls, a question that does not fit before the blocks. Any press ends
+// browsing.
 func (c *Console) Mouse(ev ntconsole.Mouse, s ntconsole.Screen, w, h int, f *ntconsole.Frame) bool {
 	if ev.Time.IsZero() {
 		ev.Time = time.Now()
@@ -272,6 +273,9 @@ func (c *Console) Mouse(ev ntconsole.Mouse, s ntconsole.Screen, w, h int, f *ntc
 	case ntconsole.MouseWheelUp, ntconsole.MouseWheelDown:
 		if !inside {
 			return false
+		}
+		if _, scrolls := c.Popup(); scrolls {
+			return c.Model.Mouse(ev, s, w, h, f)
 		}
 		delta := wheelStep
 		if ev.Action == ntconsole.MouseWheelUp {

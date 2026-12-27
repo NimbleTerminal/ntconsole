@@ -94,14 +94,14 @@ func (c *Console) stopBrowsing(keep bool) {
 }
 
 // Browse starts browsing the blocks with the keys, as Keys.Browse does, at the
-// newest one in view. It returns false when there is none to mark. A command
-// can call it.
+// newest one in view. It returns false when there is none to mark, and while a
+// question shows. A command can call it.
 //
 // While browsing, the prompt's row shows the keys that work there. Any other
 // key goes back to the prompt and is typed, and a search that was open there
-// ends.
+// ends. A question ends browsing too, and the block stays marked.
 func (c *Console) Browse() bool {
-	if !c.sized() {
+	if _, asking := c.Asking(); asking || !c.sized() {
 		return false
 	}
 	if c.browsing() {
@@ -132,8 +132,10 @@ func (c *Console) Browse() bool {
 
 // Marked returns the block that is marked: while browsing, and after going
 // back to the prompt by typing until the line entered has run. A program can
-// ask it from a command or a reserved key, to do something with that block. ok
-// is false when there is none, and for a row that several blocks share.
+// ask it from a command or a reserved key, to do something with that block. A
+// command that asks a question first calls it before that and keeps the block,
+// which is not marked any more when the answer comes. ok is false when there is
+// none, and for a row that several blocks share.
 func (c *Console) Marked() (b *Block, ok bool) {
 	if !c.mark.on && !c.mark.kept {
 		return nil, false

@@ -51,7 +51,8 @@ type Console struct {
 	frame  int
 
 	passing bool // the Model has a key, and may run a command
-	entered bool // it does run one
+	asked   bool // a question showed as it was given it
+	entered bool // it runs a line, or a question's Done
 	echoes  int  // Feed.echoes when the Model was given the key
 }
 
@@ -93,6 +94,7 @@ func New(opts ntconsole.Options) (*Console, error) {
 // first frame and whenever they change. A frame drawn at another width than
 // the last one given has uneven rows, but none too wide.
 func (c *Console) SetSize(w, h int, f *ntconsole.Frame) {
+	c.Model.SetSize(w, h, f) // it has to know what fits of a question
 	w, h = f.Inner(w, h)
 	c.w, c.h = max(0, w), max(0, h)
 }
@@ -165,9 +167,9 @@ func (c *Console) begin() view {
 	return v
 }
 
-// notice looks for a line entered while the Model has a key: whoever calls may
-// be its command. From here on the view follows, unless the command scrolls
-// it. The caller holds Feed.mu.
+// notice looks for a line entered, or a question answered, while the Model has a
+// key: whoever calls may be its command, or its Done. From here on the view
+// follows, unless that scrolls it. The caller holds Feed.mu.
 func (c *Console) notice() {
 	if c.passing && !c.entered && c.Feed.echoes != c.echoes {
 		c.entered = true
@@ -181,7 +183,8 @@ func (c *Console) view(pending []ntconsole.Entry) view {
 }
 
 // Update applies one key and reports whether the Console used it, as
-// [ntconsole.Model.Update] does.
+// [ntconsole.Model.Update] does. While a question shows it has all of the keys
+// but Keys.Detail, those for a selection and, if it fits, those for scrolling.
 func (c *Console) Update(k ntconsole.Key) (handled bool) {
 	if _, ok := c.reserved.Match(k); ok {
 		return false
@@ -203,6 +206,15 @@ func (c *Console) Update(k ntconsole.Key) (handled bool) {
 		c.SetDetail(c.detail.nextDetail())
 		return true
 	}
+	if _, asking := c.Asking(); asking {
+		if c.browsing() {
+			c.stopBrowsing(true)
+		}
+		if _, scrolls := c.Popup(); scrolls {
+			return c.pass(k)
+		}
+		return c.scrollKeys(k) || c.pass(k)
+	}
 	if c.browsing() {
 		if c.browseKeys(k) || c.scrollKeys(k) { // both have shift+up
 			return true
@@ -223,9 +235,10 @@ func (c *Console) Update(k ntconsole.Key) (handled bool) {
 
 // endSearch ends a search that browsing has hidden, so that what is typed next
 // goes to the line. The Model is busy with one when nothing is open over the
-// prompt.
+// prompt. In a console one row high nothing ever is, and a menu ends too. No
+// question may show: the esc would be an answer that nobody gave.
 func (c *Console) endSearch() {
-	if c.Model.Busy() && len(c.PromptScreen().List) == 0 {
+	if rows, _ := c.Popup(); rows == 0 && c.Model.Busy() {
 		c.pass(ntconsole.Key{Code: ntconsole.KeyEsc})
 	}
 }
@@ -241,27 +254,36 @@ func (c *Console) Busy() bool { return c.Model.Busy() || c.HasSelection() || c.h
 
 // pass gives k to the Model.
 func (c *Console) pass(k ntconsole.Key) (handled bool) {
+	text, asking := c.Asking()
 	c.Feed.mu.Lock()
 	c.echoes = c.Feed.echoes
+	if asking {
+		c.Feed.asked = text + " "
+	}
 	c.Feed.mu.Unlock()
-	c.passing = true
+	c.passing, c.asked = true, asking
 	handled = c.Model.Update(k)
 	c.begin()
+	c.Feed.asked = ""
 	c.Feed.mu.Unlock()
-	if c.entered {
+	if c.entered && !c.asked {
 		c.mark.kept = false // that was the line it was kept for
 	}
-	c.passing, c.entered = false, false
+	c.passing, c.asked, c.entered = false, false, false
 	return handled
 }
 
 // Screen returns what a renderer draws, as [ntconsole.Model.Screen] does. Its
 // Log is the rows of blocks in view, already wrapped to the width given to
-// SetSize. Before SetSize it has only the prompt.
+// SetSize. Before SetSize it has only the prompt. A question that shows ends
+// browsing.
 func (c *Console) Screen() ntconsole.Screen {
 	s := c.PromptScreen() // may call the program's completions, so not with the feed locked
 	if !c.sized() {
 		return s
+	}
+	if s.Question != nil && c.browsing() {
+		c.stopBrowsing(true) // or the hint would take the place of the answers
 	}
 	v := c.begin()
 	defer c.Feed.mu.Unlock()
@@ -316,18 +338,20 @@ func (r row) line() ntconsole.Line {
 func (c *Console) room(s ntconsole.Screen) int { return roomIn(s, c.w, c.h) }
 
 // roomIn is how many rows a layout of s in w×h cells has above the prompt and
-// a list or menu. What those take is the layout's business, so with one open
-// it is asked, by drawing a full log of a line that can be told from theirs.
+// a list, menu or question. What those take is the layout's business, so with
+// one open it is asked, by drawing a full log of a line that can be told from
+// theirs.
 func roomIn(s ntconsole.Screen, w, h int) int {
-	if len(s.List) == 0 || w <= 0 {
+	if len(s.List) == 0 && s.Question == nil || w <= 0 {
 		return max(0, h-1)
 	}
 	log := make([]ntconsole.Line, max(0, h))
 	for i := range log {
 		log[i] = roomMark
 	}
+	s.Log, s.Following, s.Prompt, s.Cursor = log, true, nil, 0 // the rest of s has the question's rows, wrapped
 	n := 0
-	for _, l := range ntconsole.Layout(ntconsole.Screen{Log: log, Following: true, List: s.List, ListTitle: s.ListTitle}, w, h) {
+	for _, l := range ntconsole.Layout(s, w, h) {
 		if len(l) != 1 || l[0].Role != roomMark[0].Role {
 			break
 		}

@@ -97,6 +97,49 @@ func TestBlocks(t *testing.T) {
 	}
 }
 
+func TestBlocksAsk(t *testing.T) {
+	now := time.Unix(0, 0)
+	con, _ := blocks.New(ntconsole.Options{Prompt: "> ", Slash: true, Now: func() time.Time { return now }})
+	must(t, con.Registry.Register(ntconsole.Command{
+		Name: "skip",
+		Run: func(ctx *ntconsole.Ctx, inv ntconsole.Invocation) error {
+			b, ok := con.Marked()
+			if !ok {
+				return errors.New("mark a step first, with alt+up")
+			}
+			ctx.Ask(ntconsole.Question{
+				Text: fmt.Sprintf("Skip %q?", b.Info().Title),
+				Done: func(answer string) error {
+					if answer == "yes" {
+						b.Update(func(i *blocks.Info) { i.State = blocks.Skipped })
+					}
+					return nil
+				},
+			})
+			return nil
+		},
+	}))
+	con.SetSize(56, 12, nil)
+	maps := con.Feed.Add(blocks.Info{Title: "compile maps", State: blocks.Running})
+	sounds := con.Feed.Add(blocks.Info{Title: "pack sounds", State: blocks.Running})
+	press := func(k ntconsole.Key) { con.Update(k) }
+	press(ntconsole.Key{Code: ntconsole.KeyUp, Mod: ntconsole.ModAlt})
+	press(ntconsole.Key{Code: ntconsole.KeyUp})
+	press(ntconsole.Key{Text: "/skip", Paste: true})
+	press(ntconsole.Key{Code: ntconsole.KeyEnter})
+	if got := screenOf(con, 56, 12); !strings.HasSuffix(got, "> /skip\nSkip \"compile maps\"?\ny yes · n no") {
+		t.Errorf("it asks:\n%s", got)
+	}
+	if _, ok := con.Marked(); ok {
+		t.Error("still marked after the line has run")
+	}
+	now = now.Add(time.Second)
+	press(ntconsole.Key{Code: 'y', Text: "y"})
+	if maps.Info().State != blocks.Skipped || sounds.Info().State != blocks.Running {
+		t.Errorf("the states are %v and %v", maps.Info().State, sounds.Info().State)
+	}
+}
+
 // prefs are what a program with blocks may keep between runs.
 type prefs struct {
 	Detail        blocks.Detail
