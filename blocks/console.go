@@ -63,7 +63,7 @@ type drawn struct {
 
 // New is [ntconsole.New]: the error is only that of loading the history, and
 // the Console works all the same. Options.LogMax also caps the lines the Feed
-// holds, where zero or less means 10,000.
+// holds (see [Feed]), where zero or less means 10,000.
 //
 // A Console shows only its prompt until it is told its size with
 // [Console.SetSize], because blocks cannot be wrapped before the width is
@@ -100,10 +100,11 @@ func (c *Console) SetSize(w, h int, f *ntconsole.Frame) {
 func (c *Console) sized() bool { return c.w > 0 && c.h > 0 }
 
 // Clear drops the blocks and the log's lines, as the command clear does.
-// Log.Clear clears only the log.
+// Log.Clear clears only the log. A line that another goroutine logs meanwhile
+// shows, but the log may be without it.
 func (c *Console) Clear() {
+	c.Feed.clear() // first, or a line logged in between would not show
 	c.Log.Clear()
-	c.Feed.clear()
 	c.pos = position{}
 	c.mark = mark{}
 	c.ClearSelection()
@@ -151,6 +152,7 @@ func (c *Console) IsOpen(b *Block) bool {
 // begin locks the feed for one operation on what is shown. The caller unlocks
 // it, and until then must not use the log, whose lock comes first.
 func (c *Console) begin() view {
+	c.Feed.expect()
 	pending := c.Log.Pending()
 	c.Feed.mu.Lock()
 	c.notice()

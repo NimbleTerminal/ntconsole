@@ -399,6 +399,78 @@ func TestScreenRace(t *testing.T) {
 	})
 }
 
+// blocked starts fn while the feed is locked, gives it time to get as far as it
+// can, and then lets it go on together with then, which most often gets the
+// feed first. It returns when both are done.
+func blocked(t *testing.T, c *Console, fn, then func()) {
+	t.Helper()
+	within(t, 10*time.Second, "two goroutines", func() {
+		done := make(chan struct{})
+		c.Feed.mu.Lock()
+		go func() { defer close(done); fn() }()
+		time.Sleep(2 * time.Millisecond)
+		c.Feed.mu.Unlock()
+		then()
+		<-done
+	})
+}
+
+// What is written while the console is cleared shows, if the log has it.
+func TestWriteDuringClear(t *testing.T) {
+	c := newCon(t, 32, 6)
+	shown := func(line string) bool {
+		return slices.ContainsFunc(c.Feed.Blocks(), func(b *Block) bool { return b.Text() == line })
+	}
+	for i := range 20 {
+		line := fmt.Sprint("line ", i)
+		blocked(t, c, c.Clear, func() { c.Log.Add(ntconsole.KindOutput, line) })
+		if len(c.Log.Entries()) > 0 && !shown(line) {
+			t.Fatalf("the log holds %q, which does not show", line)
+		}
+	}
+	// Between the feed and the log.
+	wake := c.Feed.wake
+	c.Feed.wake = func() { c.Feed.wake = wake; c.Log.Add(ntconsole.KindOutput, "between") }
+	c.Clear()
+	if !shown("between") {
+		t.Error("a line written while the console was cleared does not show")
+	}
+}
+
+// A line that ends while a frame is made is drawn once.
+func TestLineEndsDuringFrame(t *testing.T) {
+	c := newCon(t, 32, 6)
+	w := c.Log.Writer(ntconsole.KindOutput)
+	busy, free := make(chan struct{}), make(chan struct{})
+	c.Log.Observe(func(e ntconsole.Entry) {
+		if e.Text == "busy" { // the log is locked until free
+			busy <- struct{}{}
+			<-free
+		}
+	})
+	for range 20 {
+		c.Clear()
+		fmt.Fprint(w, "working")
+		go c.Log.Add(ntconsole.KindOutput, "busy")
+		<-busy
+		var got []string
+		within(t, 10*time.Second, "a frame", func() {
+			done := make(chan struct{})
+			go func() { defer close(done); got = rows(c) }()
+			time.Sleep(2 * time.Millisecond) // it waits for the log
+			c.Feed.mu.Lock()
+			free <- struct{}{}
+			time.Sleep(2 * time.Millisecond) // it has the unfinished lines, and waits for the feed
+			c.Feed.mu.Unlock()
+			fmt.Fprintln(w, " done")
+			<-done
+		})
+		if n := strings.Count(strings.Join(got, "\n"), "working"); n != 1 {
+			t.Fatalf("drawn %d times:\n%s", n, strings.Join(got, "\n"))
+		}
+	}
+}
+
 // The Screen a program is given does not change under it.
 func TestScreenIsACopy(t *testing.T) {
 	c := newCon(t, 32, 8)

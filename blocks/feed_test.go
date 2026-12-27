@@ -79,6 +79,46 @@ func TestWriteSplitCharacter(t *testing.T) {
 	wantText(t, b, "né 漢")
 }
 
+// A role changed in the middle of a line is that of the rest of the line.
+func TestWriteRoles(t *testing.T) {
+	const normal, bad = ntconsole.RoleNormal, ntconsole.RoleError
+	type piece struct {
+		role ntconsole.Role
+		text string
+	}
+	for _, tc := range []struct {
+		what   string
+		pieces []piece
+		want   ntconsole.Line
+	}{
+		{"two roles", []piece{{normal, "hall-3.txt: "}, {bad, "missing"}}, ntconsole.Line{{Text: "hall-3.txt: "}, {Text: "missing", Role: bad}}},
+		{"and back", []piece{{normal, "a"}, {bad, "b"}, {bad, "c"}, {normal, "d"}}, ntconsole.Line{{Text: "a"}, {Text: "bc", Role: bad}, {Text: "d"}}},
+		{"nothing in one", []piece{{normal, "a"}, {bad, "\x1b[m"}, {normal, "b"}}, ntconsole.Line{{Text: "a"}, {Text: "b"}}},
+		{"nothing in the first", []piece{{normal, "\a"}, {bad, "b"}}, ntconsole.Line{{Text: "b", Role: bad}}},
+		{"a control sequence split", []piece{{normal, "a\x1b[3"}, {bad, "1mb"}}, ntconsole.Line{{Text: "a"}, {Text: "b", Role: bad}}},
+		{"a character split", []piece{{normal, "a\xe6\xbc"}, {bad, "\xa2b"}}, ntconsole.Line{{Text: "a"}, {Text: "漢b", Role: bad}}},
+		{"one like U+FFFD split", []piece{{normal, "a\xef"}, {bad, "\xac\x80b"}}, ntconsole.Line{{Text: "a"}, {Text: "\ufb00b", Role: bad}}},
+	} {
+		b := quietFeed(0).Add(Info{Title: "build"})
+		for _, p := range tc.pieces {
+			b.Update(func(i *Info) { i.Role = p.role })
+			fmt.Fprint(b, p.text)
+			b.Text() // as a frame in between
+		}
+		if got := b.at(0).line; !slices.Equal(got, tc.want) {
+			t.Errorf("%s: %+v, want %+v", tc.what, got, tc.want)
+		}
+		fmt.Fprint(b, "\nnext")
+		last := ntconsole.Line{{Text: "next", Role: tc.pieces[len(tc.pieces)-1].role}}
+		if got := b.at(0).line; !slices.Equal(got, tc.want) {
+			t.Errorf("%s, ended: %+v, want %+v", tc.what, got, tc.want)
+		}
+		if got := b.at(1).line; !slices.Equal(got, last) {
+			t.Errorf("%s: the next line is %+v, want %+v", tc.what, got, last)
+		}
+	}
+}
+
 // Lines keep the roles of their spans, across a line break too.
 func TestAppendRoles(t *testing.T) {
 	b := quietFeed(0).Add(Info{Title: "diff"})
@@ -254,6 +294,9 @@ func TestLimitOfOne(t *testing.T) {
 	wantText(t, b, "tw")
 	fmt.Fprint(b, "o\nthree\n")
 	wantText(t, b, "three")
+	if f.lines != 2 {
+		t.Errorf("%d lines held, want the title and one more", f.lines)
+	}
 }
 
 func TestRuns(t *testing.T) {

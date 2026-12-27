@@ -8,6 +8,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"unicode/utf8"
 
 	"nimbleterminal.dev/ntconsole"
 	"nimbleterminal.dev/ntconsole/internal/cells"
@@ -56,7 +57,8 @@ type Info struct {
 	// Open is whether the block is open at Normal, until it is opened or
 	// closed by hand.
 	Open bool
-	// Role is the role of the text given to [Block.Write] from now on.
+	// Role is the role of the text given to [Block.Write] from now on, in the
+	// middle of a line too.
 	Role ntconsole.Role
 }
 
@@ -79,7 +81,8 @@ const defaultFeedMax = 10000
 // through [ntconsole.Log.Changed].
 //
 // It holds at most Options.LogMax lines, a title counting as one. Past that,
-// the oldest lines go, and a title goes with the last line under it.
+// the oldest lines go, and a title goes with the last line under it. The newest
+// block always keeps its title and a line, which are two under a limit of one.
 type Feed struct {
 	max  int
 	wake func() // called after a change, without the lock
@@ -98,6 +101,11 @@ type Feed struct {
 	// them that have ended since.
 	pending []ntconsole.Entry
 	ended   []endedLine
+
+	// While the Console asks the log for them anew: the identity of each line
+	// logged since it began to.
+	asking bool
+	late   []ntconsole.Entry
 }
 
 // endedLine is a line that was the i-th unfinished one, and is now at a place
@@ -114,15 +122,23 @@ func identity(e ntconsole.Entry) ntconsole.Entry {
 	return e
 }
 
+// expect is called before the log is asked for its unfinished lines, which are
+// then given to sees. The feed cannot be locked for both.
+func (f *Feed) expect() {
+	f.mu.Lock()
+	f.asking = true
+	f.mu.Unlock()
+}
+
 // sees takes the unfinished lines that there are now, and moves anchors to
 // where their lines have gone since it was last called. A line can end after now
 // was asked for: it is in the feed already, and is left out of what is
 // returned. The caller holds f.mu.
 func (f *Feed) sees(now []ntconsole.Entry, anchors ...*anchor) []ntconsole.Entry {
-	for _, l := range f.ended {
-		id := identity(f.pending[l.i])
-		now = slices.DeleteFunc(now, func(e ntconsole.Entry) bool { return identity(e) == id })
+	if len(f.late) > 0 {
+		now = slices.DeleteFunc(now, func(e ntconsole.Entry) bool { return slices.Contains(f.late, identity(e)) })
 	}
+	f.asking, f.late = false, f.late[:0]
 	for _, a := range anchors {
 		if was := a.p.line; a.p.block == pendingBlock && was < len(f.pending) {
 			a.p.line = len(now) // none of them, if the log was cleared
@@ -172,6 +188,7 @@ type Block struct {
 	base  int        // the number of text[0]; it only goes up, so a number never names two lines
 	lost  int        // lines dropped by the limit
 	part  []byte     // the unfinished line as it was written
+	roles []roleFrom // the roles it was written in
 	begun bool       // text ends in an unfinished line
 	stale bool       // which is not up to date with part
 	fresh int        // the base after the last Replace: the lines before it were replaced
@@ -185,6 +202,12 @@ type textLine struct {
 	line ntconsole.Line
 	mark int // bytes at its start drawn again on every row
 	gen  int
+}
+
+// roleFrom is the role of an unfinished line from its byte at on.
+type roleFrom struct {
+	at   int
+	role ntconsole.Role
 }
 
 // run is a stretch of blocks with titles and no plain one between them. It is
@@ -277,7 +300,7 @@ func (f *Feed) drop() {
 		r.uncount(b.info.Title)
 	}
 	b.gone, b.begun, b.stale = true, false, false
-	b.text, b.part, b.run = nil, nil, nil
+	b.text, b.part, b.roles, b.run = nil, nil, nil, nil
 }
 
 // clear drops every block.
@@ -312,6 +335,9 @@ func (f *Feed) logged(e ntconsole.Entry) {
 			mark: len(e.Mark()),
 		})
 	})
+	if f.asking {
+		f.late = append(f.late, identity(e))
+	}
 	for i, was := range f.pending {
 		if identity(was) == identity(e) {
 			f.ended = append(f.ended, endedLine{i, place{b.id, b.base + len(b.text) - 1}})
@@ -385,8 +411,11 @@ func (b *Block) Write(p []byte) (int, error) {
 				piece = p[:i]
 			}
 			if !b.begun {
-				b.text = append(b.text, textLine{line: ntconsole.Line{{Role: b.info.Role}}})
+				b.text = append(b.text, textLine{})
 				b.begun = true
+			}
+			if n := len(b.roles); n == 0 || b.roles[n-1].role != b.info.Role {
+				b.roles = append(b.roles, roleFrom{len(b.part), b.info.Role})
 			}
 			b.part = append(b.part, piece...)
 			b.stale = true
@@ -416,7 +445,7 @@ func (b *Block) Replace(lines ...ntconsole.Line) {
 		b.base += len(b.text)
 		b.fresh = b.base
 		b.lost = 0
-		b.part, b.begun, b.stale = nil, false, false
+		b.part, b.roles, b.begun, b.stale = nil, nil, false, false
 		b.text = appendLines(nil, lines)
 	})
 }
@@ -491,9 +520,32 @@ func (b *Block) at(i int) textLine {
 // because each time it goes through all of them.
 func (b *Block) refresh() {
 	ln := &b.text[len(b.text)-1]
-	ln.line = ntconsole.Line{{Text: cells.Sanitize(string(b.part)), Role: ln.line[0].Role}}
+	text, at := cells.Sanitize(string(b.part)), 0
+	ln.line = make(ntconsole.Line, 0, len(b.roles))
+	for i, r := range b.roles {
+		end := len(text)
+		if i+1 < len(b.roles) {
+			end = max(at, common(text, cells.Sanitize(string(b.part[:b.roles[i+1].at]))))
+		}
+		if end > at {
+			ln.line = append(ln.line, ntconsole.Span{Text: text[at:end], Role: r.role})
+			at = end
+		}
+	}
 	ln.gen++
 	b.stale = false
+}
+
+// common is how many bytes a and b both begin with, in whole characters of a.
+func common(a, b string) int {
+	n := 0
+	for n < len(a) && n < len(b) && a[n] == b[n] {
+		n++
+	}
+	for n > 0 && n < len(a) && !utf8.RuneStart(a[n]) {
+		n--
+	}
+	return n
 }
 
 // end finishes a line that Write began. The caller holds feed.mu.
@@ -501,7 +553,7 @@ func (b *Block) end() {
 	if b.stale {
 		b.refresh()
 	}
-	b.part, b.begun = nil, false
+	b.part, b.roles, b.begun = nil, nil, false
 }
 
 // appendLines appends lines to dst, cleaned and split at line breaks. It

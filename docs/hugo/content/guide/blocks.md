@@ -62,7 +62,7 @@ The function given to `Update` runs with the blocks locked, so it should only se
 | `Note` | drawn at the right end of the row: a time, a percentage, an error |
 | `State` | the mark before the title: `Running` …, `Done` ✓, `Failed` ✗, `Skipped` –, or `None` |
 | `Open` | whether the block starts open |
-| `Role` | the color of the text given to `Write` |
+| `Role` | the color of the text given to `Write` from then on, in the middle of a line too |
 
 A block is an `io.Writer`. As in the log, colors and control sequences are removed from the text. For text with colors, such as code or a diff, `Append` adds lines with roles:
 
@@ -138,6 +138,8 @@ if json.Unmarshal(saved, &p) == nil {
 
 ## What it holds
 
-`Options.LogMax` limits the lines in the blocks too, and titles count. Past it, the oldest lines go. A row under a block's title says how many it has lost, and the title goes with the last of its text. Writing to a block that is gone does nothing.
+`Options.LogMax` limits the lines in the blocks too, and titles count. Past it, the oldest lines go. A row under a block's title says how many it has lost, and the title goes with the last of its text. The newest block always keeps its title and a line, so a limit of 1 can hold two. Writing to a block that is gone does nothing.
+
+`con.Clear` and the command `clear` empty both the blocks and the log. A line that another goroutine logs at that moment shows, but `con.Log` may be without it.
 
 [Limits]({{< relref "limits#blocks" >}}) lists what blocks do not do.

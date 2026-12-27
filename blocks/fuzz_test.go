@@ -368,6 +368,10 @@ func FuzzConsole(f *testing.F) {
 		f.Add([]byte(slices.Clone(begin).clear().log(ntconsole.KindOutput, "after").keys("up", "enter")))
 	}
 	f.Add([]byte(session{}.size(20, 6).add("", "", 0, false).text(0, "a\nb\n").keys("ctrl+o", "shift+down").empty(0)))
+	// A line written in several roles, that cut a control sequence and a character.
+	red := Failed | State(ntconsole.RoleError)<<4
+	f.Add([]byte(session{}.size(12, 9).add("x", "", Running, true).text(0, "one \x1b[3").update(0, "x", "", red).text(0, "1mtwo\xe6").
+		update(0, "x", "", Done).text(0, "\xbc\xa2 three four\n").update(0, "x", "", red).text(0, "five")))
 	// A mark that leaves one cell, and text that joins it.
 	for _, s := range []string{"日a", "\ufe0f  d", "\ufe0fab"} {
 		f.Add([]byte(session{}.size(3, 9).run(s).size(4, 9)))
@@ -441,6 +445,11 @@ func FuzzConsole(f *testing.F) {
 			s = checkConsole(t, c, w, h, frame, len(bs) == 0)
 			if back && !s.Following && slices.Contains([]int{3, 4, 8, 9, 10}, op) {
 				checkStill(t, c, was)
+			}
+		}
+		for _, b := range c.Feed.blocks { // roles do not change what a line says
+			if want := cells.Sanitize(string(b.part)); b.begun && b.at(len(b.text)-1).line.Text() != want {
+				t.Fatalf("an unfinished line is %q, want %q", b.at(len(b.text)-1).line.Text(), want)
 			}
 		}
 	})
