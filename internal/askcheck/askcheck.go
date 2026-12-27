@@ -11,6 +11,7 @@ package askcheck
 import (
 	"slices"
 	"strconv"
+	"strings"
 	"time"
 )
 
@@ -33,6 +34,11 @@ type Key struct {
 
 // AskFunc asks the console a question with the default answers.
 type AskFunc func(text, body string, live func() bool, done func(string) error)
+
+// Layout returns the rows that a w×h layout draws of a frame or, with log set,
+// of the frame's question alone under that many lines of a log. marks says which
+// of the rows are those lines of a log.
+type Layout func(w, h, log int) (rows []string, marks []bool)
 
 // Book is the questions asked of one console.
 type Book struct {
@@ -144,10 +150,9 @@ func (b *Book) answered(q *question, answer string) {
 	q.done = true
 }
 
-// Frame is called for every frame drawn. lines are the Screen's Question, all
-// is every row it wraps onto at the width drawn, and above is the rows of the
-// frame over the prompt's: none when the console has no size.
-func (b *Book) Frame(lines, above, all []string) {
+// Frame is called for every frame drawn, w×h cells inside, both 0 when the
+// console has no size. lines are the Screen's Question, and layout lays it out.
+func (b *Book) Frame(lines []string, w, h int, layout Layout) {
 	b.t.Helper()
 	q := b.front()
 	switch {
@@ -159,16 +164,41 @@ func (b *Book) Frame(lines, above, all []string) {
 	case len(lines) == 0 || lines[len(lines)-1] != q.tag:
 		b.t.Fatalf("%s waits first, and the question shown is %q", q.tag, lines)
 	}
-	n := min(len(above), len(all))
-	if n == 0 {
+	// In one column the characters that take two are left out, so nothing is
+	// shown in full there. One row has only the prompt.
+	if w < 2 || h < 2 {
 		return
+	}
+	drawn, _ := layout(w, h, 0)
+	above := drawn[:h-1]
+	// All of its rows: under more lines of a log than can show.
+	most := len(lines) + 2
+	for _, l := range lines {
+		most += len(l)
+	}
+	all, marks := layout(w, most, most)
+	all, marks = all[:most-1], marks[:most-1] // less the prompt's
+	for len(all) > 0 && marks[0] {
+		all, marks = all[1:], marks[1:]
+	}
+	if !strings.HasSuffix(strings.Join(all, ""), q.tag) {
+		b.t.Fatalf("%s is laid out as %q, which does not end with its last line", q.tag, all)
+	}
+	// The rows above the prompt are some page of those.
+	n := min(len(above), len(all))
+	page, top := above[len(above)-n:], 0
+	for top+n <= len(all) && !slices.Equal(page, all[top:top+n]) {
+		top++
+	}
+	if top+n > len(all) {
+		b.t.Fatalf("the frame has %q above the prompt, which is no part of %s: %q", page, q.tag, all)
 	}
 	if !q.drawn {
 		q.drawn, q.quiet = true, b.now()
 	}
 	// The last page holds the tag, so no other is taken for it unless the width
 	// cuts the tag up.
-	if slices.Equal(above[len(above)-n:], all[len(all)-n:]) {
+	if slices.Equal(page, all[len(all)-n:]) {
 		q.ended = true
 	}
 }

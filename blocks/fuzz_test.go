@@ -165,6 +165,10 @@ func fuzzConsole(bs *[]*Block, now func() time.Time) *Console {
 	return c
 }
 
+// askBook, pressed and checkQuestion are in both fuzz tests, as they are all
+// that needs ntconsole's types: internal/askcheck, which has the rest, cannot
+// import it, being imported by the core's own tests.
+
 // askBook keeps the books of the questions that c is asked.
 func askBook(t *testing.T, c *Console, now func() time.Time) *askcheck.Book {
 	return askcheck.New(t, now, func(text, body string, live func() bool, done func(string) error) {
@@ -186,27 +190,21 @@ func (c *Console) pressed(k ntconsole.Key) askcheck.Key {
 // checkQuestion tells the books what a frame of s, w×h cells inside, shows of
 // its question.
 func checkQuestion(b *askcheck.Book, s ntconsole.Screen, w, h int) {
-	texts := func(ls []ntconsole.Line) (out []string) {
-		for _, l := range ls {
-			out = append(out, l.Text())
-		}
-		return out
+	var lines []string
+	for _, l := range s.Question {
+		lines = append(lines, l.Text())
 	}
-	var above, all []string
-	if s.Question != nil && w > 0 && h > 1 {
-		above = texts(ntconsole.Layout(s, w, h)[:h-1])
-		// All of its rows: under more lines of a log than can show.
-		most := len(s.Question) + 2
-		for _, l := range s.Question {
-			most += len(l.Text())
+	b.Frame(lines, w, h, func(w, h, log int) (rows []string, marks []bool) {
+		drawn := s
+		if log > 0 {
+			drawn = ntconsole.Screen{Question: s.Question, Following: true, Log: slices.Repeat([]ntconsole.Line{roomMark}, log)}
 		}
-		rows := ntconsole.Layout(ntconsole.Screen{Question: s.Question, Following: true, Log: slices.Repeat([]ntconsole.Line{roomMark}, most)}, w, most)[:most-1]
-		for len(rows) > 0 && len(rows[0]) == 1 && rows[0][0].Role == roomMark[0].Role {
-			rows = rows[1:]
+		for _, l := range ntconsole.Layout(drawn, w, h) {
+			rows = append(rows, l.Text())
+			marks = append(marks, len(l) == 1 && l[0].Role == roomMark[0].Role)
 		}
-		all = texts(rows)
-	}
-	b.Frame(texts(s.Question), above, all)
+		return rows, marks
+	})
 }
 
 // held is what a copy can have lines of: each line of text and each title held.
@@ -465,7 +463,11 @@ func FuzzConsole(f *testing.F) {
 	f.Add([]byte(sample(Normal).mouse(ntconsole.MousePress, 6, 3, 1000).mouse(ntconsole.MouseDrag, 9, 5, 0).hide().ask("Sure?", "", false).
 		wait(500).keys("y", "esc", "ctrl+t").wait(500).keys("y").hide().keys("y").wait(500).keys("y")))
 	// A search that browsing has hidden, under a question that goes.
-	f.Add([]byte(session{}.size(20, 6).run("/use a").keys("ctrl+r", "a").ask("Delete?", "", true).gone().keys("alt+up", "x")))
+	f.Add([]byte(session{}.size(20, 6).run("/use a").keys("ctrl+r", "a").ask("Delete?", "", true).hide().gone().keys("alt+up", "x").hide()))
+	// Gone by its Live, with no frame before the key.
+	f.Add([]byte(session{}.size(30, 8).ask("One?", "", true).wait(500).hide().gone().keys("y")))
+	// Asked in one column, where nothing counts as shown, and then widened.
+	f.Add([]byte(session{}.size(1, 12).ask("Delete?", "", false).wait(500).keys("esc", "y").size(20, 6).keys("y").wait(500).keys("y")))
 	for _, s := range hostile {
 		f.Add([]byte(session{}.size(9, 5).ask(s, s, false).wait(500).keys("y", "ctrl+end", "y")))
 	}

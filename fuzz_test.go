@@ -324,6 +324,10 @@ func fuzzModel(slash bool, now func() time.Time) *Model {
 	return m
 }
 
+// askBook, pressed and checkQuestion are in both fuzz tests, as they are all
+// that needs ntconsole's types: internal/askcheck, which has the rest, cannot
+// import it, being imported by the core's own tests.
+
 // askBook keeps the books of the questions that m is asked.
 func askBook(t *testing.T, m *Model, now func() time.Time) *askcheck.Book {
 	return askcheck.New(t, now, func(text, body string, live func() bool, done func(string) error) {
@@ -344,28 +348,22 @@ func pressed(k Key, selected func() bool) askcheck.Key {
 // checkQuestion tells the books what a frame of s, w×h cells inside, shows of
 // its question.
 func checkQuestion(b *askcheck.Book, s Screen, w, h int) {
-	texts := func(ls []Line) (out []string) {
-		for _, l := range ls {
-			out = append(out, l.Text())
-		}
-		return out
+	var lines []string
+	for _, l := range s.Question {
+		lines = append(lines, l.Text())
 	}
-	var above, all []string
-	if s.Question != nil && w > 0 && h > 1 {
-		above = texts(Layout(s, w, h)[:h-1])
-		// All of its rows: under more lines of a log than can show.
-		most := len(s.Question) + 2
-		for _, l := range s.Question {
-			most += len(l.Text())
-		}
+	b.Frame(lines, w, h, func(w, h, log int) (rows []string, marks []bool) {
 		mark := Line{{Text: "x", Role: RoleSelection}}
-		rows := Layout(Screen{Question: s.Question, Following: true, Log: slices.Repeat([]Line{mark}, most)}, w, most)[:most-1]
-		for len(rows) > 0 && len(rows[0]) == 1 && rows[0][0].Role == RoleSelection {
-			rows = rows[1:]
+		drawn := s
+		if log > 0 {
+			drawn = Screen{Question: s.Question, Following: true, Log: slices.Repeat([]Line{mark}, log)}
 		}
-		all = texts(rows)
-	}
-	b.Frame(texts(s.Question), above, all)
+		for _, l := range Layout(drawn, w, h) {
+			rows = append(rows, l.Text())
+			marks = append(marks, len(l) == 1 && l[0].Role == mark[0].Role)
+		}
+		return rows, marks
+	})
 }
 
 // checkModel draws m as a host would and checks what is drawn.
@@ -526,6 +524,10 @@ func FuzzModel(f *testing.F) {
 	// Asked while the console is hidden, and before it has a size.
 	f.Add([]byte(session{1}.ask("Delete?", "", false).wait(500).key(y).size(20, 6, false).hide().ask("Sure?", "", false).
 		wait(500).key(y).wait(500).key(y).hide().key(y).wait(500).key(y).key(y)))
+	// Gone by its Live, with no frame before the key.
+	f.Add([]byte(session{1}.size(30, 8, false).ask("One?", "", true).wait(500).hide().gone().key(y)))
+	// Asked in one column, where nothing counts as shown, and then widened.
+	f.Add([]byte(session{1}.size(1, 12, false).ask("Delete?", "", false).wait(500).key(esc).key(y).size(20, 6, false).key(y).wait(500).key(y)))
 	for _, s := range hostile {
 		f.Add([]byte(session{1}.size(9, 5, false).ask(s, s, false).wait(500).key(y).key(end).key(y)))
 	}
