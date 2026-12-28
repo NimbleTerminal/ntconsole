@@ -161,8 +161,8 @@ func TestNoAnswerUntilAllOfItWasDrawn(t *testing.T) {
 	}
 }
 
-// A line typed at a question answers nothing, however long that has shown, if it
-// does not begin with an answer's key.
+// A line typed without a pause answers nothing, however long the question has
+// shown, if it does not begin with an answer's key.
 func TestTypingDoesNotAnswer(t *testing.T) {
 	askAtSizes(t, func(t *testing.T, a *asker, _ []*Block) {
 		for _, line := range []string{"try again", "why is that", "only the lamp", "/play"} {

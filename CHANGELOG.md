@@ -12,10 +12,10 @@ Added:
   answers: yes and no, or answers of your own. A key answers once the
   question's last row has been drawn and 400 ms have passed without a key. Esc
   waits only for the 400 ms, and ctrl+c for neither. A key that does nothing
-  starts the 400 ms again, also when they were over, so a line typed at a
-  question is no answer unless it begins with one's key. It needs
-  `Model.SetSize`. A program calls that with a zero size when it hides the
-  console, so that the question has to show again before it can be answered.
+  starts the 400 ms again, also when they were over, so a line typed without a
+  pause is no answer unless it begins with one's key. It needs `Model.SetSize`.
+  A program calls that with a zero size when it hides the console, so that the
+  question has to show again before it can be answered.
   Asking signals `Log.Changed`, so that the program draws the question.
   `Model.Asking` returns the question that shows, `Model.Popup` how many rows
   are taken above the prompt, and `Options.Now` is a clock for tests.

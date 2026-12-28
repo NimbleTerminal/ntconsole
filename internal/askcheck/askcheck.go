@@ -116,7 +116,8 @@ func (b *Book) front() *question {
 
 // Press is called for every key, with press giving it to the console. A key for
 // the question that does not end it starts its wait again, however long it has
-// shown, so that no line of text answers but by its first character.
+// shown, so that a line typed without a pause answers by its first character or
+// not at all.
 func (b *Book) Press(k Key, press func()) {
 	q := b.front()
 	if q != nil && (!q.drawn || k.Elsewhere || k.Scrolls) {

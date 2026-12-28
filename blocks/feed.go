@@ -48,7 +48,9 @@ func (s State) String() string {
 // Info is what a [Block] shows beside its text.
 type Info struct {
 	// Title is the block's row, which a click on it opens and closes. A block
-	// added without one is plain text that never closes.
+	// added without one is plain text that never closes. Text from elsewhere
+	// belongs in About, which is cleaned as a question is: in a title, a control
+	// sequence that is not ended can hide the rest.
 	Title string
 	// About is drawn after the title, with " · " between them: what this one is
 	// about, among others with the same title. In a row that neighbors share,
@@ -58,7 +60,8 @@ type Info struct {
 	// an [ntconsole.Question] is, since it may be what somebody else asked for.
 	About string
 	// Note is drawn at the right end of the title's row, such as "61%". It ends
-	// with "…" where only a part of it fits beside the title.
+	// with "…" where only a part of it fits beside the title, and is left out
+	// where no part does, so a missing note should mean nothing.
 	Note string
 	// State is drawn as a mark before the title.
 	State State

@@ -168,7 +168,7 @@ deleted Two Rooms
 - `Live` says whether the question still wants an answer. Once it returns false, the question goes away and `Done` is not called. It must not use the console itself.
 - A question asked while another shows waits its turn. The program can ask too, with `con.Ask`.
 
-But for esc and ctrl+c, a key answers only after the end of the question has been shown, so one that is too long for the console has to be scrolled there first. It also takes 400 ms with no key pressed, from when the question first shows and again after each key that does nothing, so that keys meant for something else do not answer it. The [keys]({{< relref "keys#questions" >}}) are the same in every program. What the program has to do is under [Questions]({{< relref "hosting#questions" >}}).
+But for esc and ctrl+c, a key answers only after the end of the question has been shown, so one that is too long for the console has to be scrolled there first. It also takes 400 ms with no key pressed, from when the question first shows and again after each key that does nothing, so that a line typed without a pause does not answer unless it begins with an answer's key. The [keys]({{< relref "keys#questions" >}}) are the same in every program. What the program has to do is under [Questions]({{< relref "hosting#questions" >}}).
 
 ## Help
 

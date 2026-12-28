@@ -161,12 +161,13 @@ func (q *asked) answer(k Key) (Action, bool) {
 // A key answers only once the last row of the question has been drawn, so the
 // Model has to know its size: see [Model.SetSize]. And 400 ms must have passed
 // since the question was first drawn, and since the last key that came to it and
-// did nothing. So a line typed at a question answers nothing, unless it begins
-// with an answer's key. Keys that scroll, those in Options.Reserved, those that
-// act on a selection, and one without a name, such as shift by itself, do not
-// start the 400 ms again. Esc does not wait for the last row: after the 400 ms it
-// gives the answer that has esc, or else dismisses the question. Ctrl+c dismisses
-// it at any time. Ask belongs to the UI goroutine, as Update does.
+// did nothing. So a line typed without a pause answers nothing, unless it begins
+// with an answer's key. After a pause of 400 ms the next key can answer.
+// Keys that scroll, those in Options.Reserved, those that act on a selection, and
+// one without a name, such as shift by itself, do not start the 400 ms again. Esc
+// does not wait for the last row: after the 400 ms it gives the answer that has
+// esc, or else dismisses the question. Ctrl+c dismisses it at any time. Ask
+// belongs to the UI goroutine, as Update does.
 func (m *Model) Ask(q Question) {
 	m.questions = append(m.questions, newAsked(q))
 	m.Log.Wake()
