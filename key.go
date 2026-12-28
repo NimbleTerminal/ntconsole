@@ -33,7 +33,8 @@ const (
 // a rune or one of the special Key* codes. Text holds printable input, or the
 // pasted text when Paste is set. Repeat is set while a held key repeats, if
 // the input can tell; it is not part of the key's name. Only questions look at it:
-// a repeating key does not answer one (see [Model.Ask]).
+// a repeating key does not answer one (see [Model.Ask]), and the key that did
+// does nothing while it goes on repeating.
 type Key struct {
 	Code   rune
 	Text   string

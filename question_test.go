@@ -421,6 +421,122 @@ func TestAskEscBeforeTheEnd(t *testing.T) {
 	a.wantGot(t, "esc", "no")
 }
 
+// The key that ended a question does nothing more while it is held down: it would
+// be typed, run the line or make the program quit.
+func TestAHeldKeyDoesNothingAfterItsAnswer(t *testing.T) {
+	enter := Actions{{ID: "go", Keys: []string{"enter"}}}
+	y, ctrlC := Key{Code: 'y', Text: "y"}, Key{Code: 'c', Mod: ModCtrl}
+	for _, c := range []struct {
+		name    string
+		answers Actions
+		key     Key
+		repeat  Key
+	}{
+		{"y", nil, y, y},
+		{"Y, and shift let go", nil, Key{Code: 'Y', Text: "Y"}, y},
+		{"esc", nil, Key{Code: KeyEsc}, Key{Code: KeyEsc}},
+		{"ctrl+c", nil, ctrlC, ctrlC},
+		{"ctrl+c, and ctrl let go", nil, ctrlC, Key{Code: 'c', Text: "c"}},
+		{"enter", enter, Key{Code: KeyEnter}, Key{Code: KeyEnter}},
+	} {
+		a := newAsker(t, 40, 12, nil)
+		a.typed("/")
+		q := a.question("Delete?", "")
+		q.Answers = c.answers
+		a.Ask(q)
+		a.ready()
+		a.Update(c.key)
+		a.wantAsking(t, c.name, "")
+		before, logged := a.draw(), a.logged()
+		c.repeat.Repeat = true
+		for i := range 5 {
+			if i == 3 {
+				a.Update(Key{}) // shift by itself is no other key
+			}
+			if !a.Update(c.repeat) {
+				t.Errorf("%s: a repeat was returned to the program", c.name)
+			}
+		}
+		if after := a.draw(); !slices.Equal(after, before) || !slices.Equal(a.logged(), logged) {
+			t.Errorf("%s: its repeats made %q of %q", c.name, after, before)
+		}
+	}
+}
+
+func TestAHeldKeyWorksWhenPressedAgain(t *testing.T) {
+	y := Key{Code: 'y', Text: "y"}
+	held := y
+	held.Repeat = true
+	answered := func() *asker {
+		a := newAsker(t, 40, 8, nil)
+		a.ask("Delete?", "")
+		a.ready()
+		a.Update(y)
+		a.Update(held)
+		return a
+	}
+	want := func(what string, a *asker, text string) {
+		t.Helper()
+		if got := a.Editor.Value(); got != text {
+			t.Errorf("%s: typed %q, want %q", what, got, text)
+		}
+	}
+	a := answered()
+	a.Update(y)
+	a.Update(held)
+	want("pressed again and held", a, "yy")
+
+	a = answered()
+	a.typed("x")
+	a.Update(held)
+	want("after another key", a, "xy")
+
+	a = answered()
+	a.Update(Key{Code: 'x', Text: "x", Repeat: true})
+	want("another key repeating", a, "x")
+
+	a = answered()
+	a.Update(Key{Text: "pasted ", Paste: true})
+	a.Update(held)
+	want("after a paste", a, "pasted y")
+
+	a = answered()
+	if a.Update(Key{Code: 'x', Mod: ModCtrl}) {
+		t.Error("a reserved key was not returned to the program")
+	}
+
+	ctrlC := Key{Code: 'c', Mod: ModCtrl}
+	a = newAsker(t, 40, 8, nil)
+	a.ask("Delete?", "")
+	a.Update(ctrlC)
+	if a.Update(ctrlC) {
+		t.Error("ctrl+c pressed again on an empty line was not returned to the program")
+	}
+}
+
+// The next question sees that a key is held down, and waits until it is not.
+func TestAHeldKeyAndTheNextQuestion(t *testing.T) {
+	y := Key{Code: 'y', Text: "y"}
+	held := y
+	held.Repeat = true
+	a := newAsker(t, 40, 8, nil)
+	a.ask("one?", "")
+	a.ask("two?", "")
+	a.ready()
+	a.Update(y)
+	for range 30 {
+		a.draw()
+		a.wait(33)
+		a.Update(held)
+	}
+	a.wait(100)
+	a.Update(y)
+	a.wantGot(t, "y let go and pressed again", "yes")
+	a.wait(400)
+	a.Update(y)
+	a.wantGot(t, "after a pause", "yes", "yes")
+}
+
 func TestAskSelectionFirst(t *testing.T) {
 	a := newAsker(t, 40, 10, nil)
 	a.Log.Add(KindOutput, "one two\nthree four")

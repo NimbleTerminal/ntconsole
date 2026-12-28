@@ -483,6 +483,9 @@ func FuzzConsole(f *testing.F) {
 	}
 	// Other keys after the wait: one held, and one before its end shows.
 	f.Add([]byte(slices.Clone(asked).wait(500).keys("y", "ctrl+end", "y").wait(500).held("y").keys("y").wait(500).keys("alt+up", "y").wait(500).keys("y")))
+	// The key that ended it, held down, with a block marked.
+	f.Add([]byte(sample(Normal).keys("ctrl+o", "up").ask("Delete?", "", false).wait(500).keys("esc").held("esc").held("esc").keys("esc")))
+	f.Add([]byte(sample(Normal).keys("ctrl+o", "up").ask("Delete?", "", false).ask("Two?", "", false).keys("ctrl+c").held("ctrl+c").wait(500).keys("y").held("y").keys("y")))
 	// Without a size for a while, as when the console is hidden.
 	f.Add([]byte(sample(Normal).ask("Delete?", "", false).wait(1000).hide().size(0, 0).wait(1000).size(32, 8).hide().
 		wait(12).keys("y").wait(500).keys("y")))

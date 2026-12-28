@@ -13,6 +13,8 @@
 package blocks
 
 import (
+	"unicode"
+
 	"nimbleterminal.dev/ntconsole"
 	"nimbleterminal.dev/ntconsole/internal/cells"
 )
@@ -54,6 +56,11 @@ type Console struct {
 	asked   bool // a question showed as it was given it
 	entered bool // it runs a line, or a question's Done
 	echoes  int  // Feed.echoes when the Model was given the key
+
+	// The code of the key that ended the last question, and whether it may be
+	// held down still. The Model knows it too, but gets only some of the keys.
+	heldKey rune
+	holding bool
 }
 
 // drawn is a Screen that was returned: rows[i] is what s.Log[i] shows.
@@ -188,8 +195,12 @@ func (c *Console) view(pending []ntconsole.Entry) view {
 // [ntconsole.Model.Update] does. While a question shows it has all of the keys
 // but Keys.Detail, those for a selection and, if it fits, those for scrolling.
 func (c *Console) Update(k ntconsole.Key) (handled bool) {
+	held := c.stillHeld(k)
 	if _, ok := c.reserved.Match(k); ok {
 		return false
+	}
+	if held {
+		return c.pass(k) // which drops it
 	}
 	if isKey(k, 0, ntconsole.KeyEsc) && c.HasSelection() {
 		c.ClearSelection() // before anything else that esc ends
@@ -249,6 +260,16 @@ func (c *Console) endSearch() {
 	}
 }
 
+// stillHeld reports whether k is a repeat of the key that ended a question, as in
+// the Model.
+func (c *Console) stillHeld(k ntconsole.Key) bool {
+	if k == (ntconsole.Key{Repeat: k.Repeat}) { // without a name, as shift by itself
+		return false
+	}
+	c.holding = c.holding && k.Repeat && unicode.ToLower(k.Code) == unicode.ToLower(c.heldKey)
+	return c.holding
+}
+
 func isKey(k ntconsole.Key, mod ntconsole.Mod, code rune) bool {
 	return !k.Paste && k.Mod == mod && k.Code == code
 }
@@ -272,7 +293,10 @@ func (c *Console) pass(k ntconsole.Key) (handled bool) {
 	c.begin()
 	c.Feed.answerPrefix = ""
 	c.Feed.mu.Unlock()
-	if c.entered && !c.asked {
+	switch {
+	case c.entered && c.asked:
+		c.heldKey, c.holding = k.Code, true
+	case c.entered:
 		c.mark.kept = false // that was the line it was kept for
 	}
 	c.passing, c.asked, c.entered = false, false, false

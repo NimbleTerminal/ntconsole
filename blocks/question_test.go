@@ -849,6 +849,40 @@ func TestAskConsoleKeys(t *testing.T) {
 	})
 }
 
+// The key that ended a question does nothing more while it is held down, also
+// where it is a key of the blocks.
+func TestAHeldKeyDoesNothingAfterItsAnswer(t *testing.T) {
+	askAtSizes(t, func(t *testing.T, a *asker, _ []*Block) {
+		for _, name := range []string{"y", "esc", "ctrl+c", "ctrl+o"} {
+			press(a.Console, "ctrl+o", "up")
+			marked, _ := a.Marked()
+			q := a.question("Delete?", "")
+			q.Answers = ntconsole.Actions{{ID: "yes", Keys: []string{"y"}}, {ID: "look", Keys: []string{"ctrl+o"}}}
+			a.Ask(q)
+			a.ready()
+			press(a.Console, name)
+			a.wantAsking(t, name, "")
+			want := rows(a.Console)
+			k := key(name)
+			k.Repeat = true
+			for range 5 {
+				if !a.Update(k) {
+					t.Errorf("%s: a repeat was returned to the program", name)
+				}
+			}
+			if got := rows(a.Console); !slices.Equal(got, want) {
+				t.Errorf("%s: its repeats made\n%s\nof\n%s", name, strings.Join(got, "\n"), strings.Join(want, "\n"))
+			}
+			if b, ok := a.Marked(); b != marked || !ok {
+				t.Errorf("%s: its repeats ended the mark", name)
+			}
+			if press(a.Console, "esc"); a.Busy() { // pressed again it is a key as always
+				t.Errorf("%s: esc does not drop the mark", name)
+			}
+		}
+	})
+}
+
 func TestUndrawnQuestion(t *testing.T) {
 	for name, c := range map[string]struct {
 		w, h int

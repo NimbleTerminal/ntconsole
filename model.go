@@ -98,6 +98,8 @@ type Model struct {
 	questions []*asked    // the one that shows, then those waiting behind it
 	shown     *asked      // the question in the last frame, nil for none
 	askWake   *time.Timer // wakes the program when the question's askSettle is over
+	heldKey   rune        // the code of the key that ended the last question
+	holding   bool        // that key may be held down still
 }
 
 // New returns a Model. The returned error is only a history load error: the
@@ -164,10 +166,17 @@ func (m *Model) pageSize() int {
 // Update applies one key and reports whether the console used it. A false
 // result means the host should handle the key: a reserved shortcut, an
 // unbound key, or ctrl+c on an empty line with no text selected. While a
-// question shows (see [Model.Ask]) only a reserved shortcut is returned.
+// question shows (see [Model.Ask]) only a reserved shortcut is returned. The key
+// that ended it does nothing more, and is not returned, until it is pressed
+// anew: see Repeat in [Key].
 func (m *Model) Update(k Key) (handled bool) {
+	held := m.stillHeld(k)
 	if _, ok := m.opts.Reserved.Match(k); ok {
 		return false
+	}
+	if held {
+		m.questionKey(k) // it still starts the wait of a question that shows now
+		return true
 	}
 	if !k.Paste && k.Mod == 0 && k.Code == KeyEsc && m.HasSelection() {
 		m.ClearSelection() // esc drops a selection before anything else

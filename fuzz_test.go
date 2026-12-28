@@ -531,6 +531,9 @@ func FuzzModel(f *testing.F) {
 	// Other keys after the wait: a paste, one held, and one before its end shows.
 	f.Add([]byte(asked.wait(500).key(keys{}.paste("y")).key(end).key(y).wait(500).held(y).key(y).wait(500).key(y)))
 	f.Add([]byte(asked.wait(500).key(y).key(end).key(y).wait(500).key(y)))
+	// The key that answered, held down, also as the next question shows.
+	f.Add([]byte(session{1}.size(30, 8, false).ask("One?", "", false).wait(500).key(y).held(y).held(y).key(y).held(y)))
+	f.Add([]byte(session{1}.size(30, 8, false).ask("One?", "", false).ask("Two?", "", false).wait(500).key(y).held(y).wait(300).held(y).wait(300).key(y).wait(500).key(y)))
 	// Shift by itself, and a capital after it.
 	f.Add([]byte(session{1}.size(30, 8, false).ask("Delete?", "", false).wait(500).key(keys{}.typed("")).key(keys{}.typed("Y"))))
 	// Without a size for a while, as when the console is hidden.

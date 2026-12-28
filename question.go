@@ -7,6 +7,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode"
 	"unicode/utf8"
 
 	"github.com/charmbracelet/x/ansi"
@@ -518,7 +519,7 @@ func (m *Model) questionKey(k Key) bool {
 		return false
 	}
 	if !k.Paste && !k.Repeat && k.Mod == ModCtrl && k.Code == 'c' {
-		m.answered(q, "", "no answer") // at any time, so that there is always a way out
+		m.answered(q, k, "", "no answer") // at any time, so that there is always a way out
 		return true
 	}
 	if m.scrollKeys(k) || !q.drawn || nameless(k) {
@@ -528,10 +529,10 @@ func (m *Model) questionKey(k Key) bool {
 	switch a, ok := q.answer(k); {
 	case k.Paste, k.Repeat, !m.waitOver(q):
 	case ok && (esc || q.ended):
-		m.answered(q, a.ID, a.Label)
+		m.answered(q, k, a.ID, a.Label)
 		return true
 	case esc:
-		m.answered(q, "", "no answer")
+		m.answered(q, k, "", "no answer")
 		return true
 	}
 	m.startWait(q) // one rule for every key that does nothing: it may be part of a line
@@ -542,8 +543,21 @@ func (m *Model) questionKey(k Key) bool {
 // reported, shift is such a one, before each capital.
 func nameless(k Key) bool { return k.Code == 0 && k.Text == "" && !k.Paste }
 
-// answered ends q with the answer that has id, "" for none, logged as label.
-func (m *Model) answered(q *asked, id, label string) {
+// stillHeld reports whether k is a repeat of the key that ended a question, which
+// has done all it was pressed for. Another key, or that one pressed anew, ends
+// this. The case and the modifiers may change while it is held.
+func (m *Model) stillHeld(k Key) bool {
+	if nameless(k) {
+		return false
+	}
+	m.holding = m.holding && k.Repeat && unicode.ToLower(k.Code) == unicode.ToLower(m.heldKey)
+	return m.holding
+}
+
+// answered ends q, by the key k, with the answer that has id, "" for none, logged
+// as label.
+func (m *Model) answered(q *asked, k Key, id, label string) {
+	m.heldKey, m.holding = k.Code, true
 	m.drop(q)
 	m.shown = nil
 	m.Log.follow()

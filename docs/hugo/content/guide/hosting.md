@@ -210,6 +210,6 @@ con.Update(ntconsole.Key{Code: 'u', Mod: ntconsole.ModCtrl})
 con.Update(ntconsole.Key{Text: "pasted text", Paste: true})
 ```
 
-Set `Repeat` on the keys that come from holding one down, if you can tell. They do the same as others, except that they never answer a [question](#questions): a player who is holding `y` as it appears has not read it.
+Set `Repeat` on the keys that come from holding one down, if you can tell. They do the same as others, except that they never answer a [question](#questions): a player who is holding `y` as it appears has not read it. And after the answer they do nothing, so that a held `y` is not typed and a held ctrl+c does not quit your program.
 
 The core has no terminal code in it, and builds with TinyGo and for `js/wasm`.
