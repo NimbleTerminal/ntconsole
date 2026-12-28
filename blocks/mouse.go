@@ -66,7 +66,7 @@ const (
 func (c *Console) drawnAs(s ntconsole.Screen) *drawn {
 	for i := range c.frames {
 		d := c.frames[(c.frame-i+len(c.frames))%len(c.frames)]
-		if d != nil && len(d.s.Log) == len(s.Log) && len(d.s.Question) == len(s.Question) && d.s.Following == s.Following && (len(s.Log) == 0 || &d.s.Log[0] == &s.Log[0]) && (len(s.Question) == 0 || &d.s.Question[0] == &s.Question[0]) {
+		if d != nil && d.s.Following == s.Following && same(d.s.Log, s.Log) && same(d.s.Question, s.Question) {
 			return d
 		}
 	}
@@ -74,6 +74,11 @@ func (c *Console) drawnAs(s ntconsole.Screen) *drawn {
 		return d
 	}
 	return &drawn{s: s}
+}
+
+// same reports whether a and b are one slice, and not only equal.
+func same(a, b []ntconsole.Line) bool {
+	return len(a) == len(b) && (len(a) == 0 || &a[0] == &b[0])
 }
 
 // hit maps cell (x, y) of s, drawn in w×h cells in frame f, to a part of the

@@ -65,7 +65,9 @@ The function given to `Update` runs with the blocks locked, so it should only se
 | `Open` | whether the block starts open |
 | `Role` | the color of the text given to `Write` from then on, in the middle of a line too |
 
-With an `About` a row reads `inspect · the north hall`. A row that is too narrow for all of it is cut at the end of that, and then of the title, and ends with `…`. The note keeps its place.
+With an `About` a row reads `inspect · the north hall`. A row that is too narrow for all of it is cut at the end of that, and then of the title, and shows `…` there. The note keeps its place, until the rest is down to half of the row. If it still does not fit, it is cut too and ends with a `…` of its own, or is left out where nothing of it would show.
+
+`About` may be what somebody else asked for, so it is cleaned as the text of a [question]({{< relref "commands#asking-before-doing-it" >}}) is, with the same [limits]({{< relref "limits" >}}).
 
 A block is an `io.Writer`. As in the log, colors and control sequences are removed from the text. For text with colors, such as code or a diff, `Append` adds lines with roles:
 

@@ -455,8 +455,10 @@ func foldMark(open bool) rune {
 
 // titleRow lays out one row: the marks, the title and what the block is about,
 // and the note at the right end. What does not fit beside the note is cut
-// first, from its end, but to no less than half the room. titleLen is the
-// length of the whole title, of which title may be only the start.
+// first, from its end, but to no less than half the room, and then the note. What
+// is cut ends with "…", and a note of which nothing would show is left out.
+// titleLen is the length of the whole title, of which title may be only the
+// start.
 func (v view) titleRow(fold rune, state State, title, about string, titleLen int, note string) (cs []cells.Cell, textLen int) {
 	const muted = uint8(ntconsole.RoleMuted)
 	blank := cells.Cell{G: " ", W: 1, Rep: true}
@@ -492,40 +494,45 @@ func (v view) titleRow(fold rune, state State, title, about string, titleLen int
 			off += len(part)
 		}
 	}
-	// cut is as much of head as shows in w cells, and 1 if there is more, which
-	// takes a cell then.
-	cut := func(w int) (kept []cells.Cell, more int) {
-		if all && cells.Width(head) <= w {
-			return head, 0
-		}
-		return cells.Truncate(head, w-1), 1
-	}
-	kept, more := cut(room)
-	var nc []cells.Cell
+	kept, more := cut(head, all, room)
+	var end []cells.Cell // what shows of the note
+	endMore := 0
 	if note != "" {
-		nc, _ = cells.Fit(make([]cells.Cell, 0, min(room, len(note))), note, headLen+noteGap, muted, room)
-		beside, m := cut(max(room-noteGap-cells.Width(nc), (room+1)/2))
-		if nc = cells.Truncate(nc, room-cells.Width(beside)-m-noteGap); cells.Width(nc) > 0 {
-			kept, more = beside, m
-		} else {
-			nc = nil
+		nc, whole := cells.Fit(make([]cells.Cell, 0, min(room, len(note))), note, headLen+noteGap, muted, room)
+		beside, m := cut(head, all, max(room-noteGap-cells.Width(nc), (room+1)/2))
+		if nc, n := cut(nc, whole, room-cells.Width(beside)-m-noteGap); cells.Width(nc) > 0 {
+			kept, more, end, endMore = beside, m, nc, n
 		}
 	}
-	cs = append(cs, kept...)
-	if more > 0 { // it stands for all that is missing, for a mouse and a copy too
-		at := 0
-		if n := len(kept); n > 0 {
-			at = kept[n-1].Off + kept[n-1].N
+	// add puts kept in the row, which begins at byte from of the text. With more
+	// a "…" follows, which stands for all that is missing up to byte to, for a
+	// mouse and a copy too.
+	add := func(kept []cells.Cell, more, from, to int) {
+		cs = append(cs, kept...)
+		if more > 0 {
+			if n := len(kept); n > 0 {
+				from = kept[n-1].Off + kept[n-1].N
+			}
+			cs = append(cs, cells.Cell{G: "…", W: 1, Off: from, N: to - from, Role: muted})
 		}
-		cs = append(cs, cells.Cell{G: "…", W: 1, Off: at, N: headLen - at, Role: muted})
 	}
-	if nc != nil {
-		for range room - cells.Width(kept) - more - cells.Width(nc) {
+	add(kept, more, 0, headLen)
+	if end != nil {
+		for range room - cells.Width(kept) - more - cells.Width(end) - endMore {
 			cs = append(cs, blank)
 		}
-		cs = append(cs, nc...)
+		add(end, endMore, headLen+noteGap, textLen)
 	}
 	return cs, textLen
+}
+
+// cut returns as much of cs as shows in w cells, and 1 if there is more, which
+// takes a cell then. all says whether cs is all there is.
+func cut(cs []cells.Cell, all bool, w int) (kept []cells.Cell, more int) {
+	if all && cells.Width(cs) <= w {
+		return cs, 0
+	}
+	return cells.Truncate(cs, w-1), 1
 }
 
 // lostCells is the row that says how many lines of b the limit has taken.

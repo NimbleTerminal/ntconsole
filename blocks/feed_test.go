@@ -154,6 +154,36 @@ func TestTitleIsOneLine(t *testing.T) {
 	check("Update", b)
 }
 
+// What a block is about can be what somebody else asked for, and is cleaned as a
+// question is: nothing in it hides the rest, or turns it around.
+func TestAboutIsCleanedAsAQuestion(t *testing.T) {
+	f := quietFeed(0)
+	for about, want := range map[string]string{
+		"notes.txt \x1b]0;and every level": "notes.txt 0;and every level",
+		"notes.txt \x1b[31":                "notes.txt 31",
+		"\x1b]0;x\anotes.txt":              "notes.txt",
+		"a\u202egnp.lla":                   "agnp.lla",
+		"a\U000e0061b":                     "ab",
+		"one\x1b]0;\ntwo":                  "one0; two",
+		"a\u0600b":                         "ab",
+		"日本語 e\u0301":                      "日本語 e\u0301",
+	} {
+		b := f.Add(Info{Title: "read", About: about})
+		if got := b.Info().About; got != want {
+			t.Errorf("%+q is cleaned to %+q, want %+q", about, got, want)
+		}
+		b.Update(func(i *Info) { i.Note = "61%" })
+		if got := b.Info().About; got != want {
+			t.Errorf("%+q is %+q after an update, want %+q", about, got, want)
+		}
+		c := newCon(t, 60, 8)
+		c.Ask(ntconsole.Question{Text: about})
+		if got, _ := c.Asking(); got != want {
+			t.Errorf("a question with %+q asks %+q, want %+q", about, got, want)
+		}
+	}
+}
+
 func TestTitledIsSettled(t *testing.T) {
 	f := quietFeed(0)
 	plain, titled := f.Add(Info{}), f.Add(Info{Title: "maps"})

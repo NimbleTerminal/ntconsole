@@ -108,6 +108,28 @@ func TestSanitize(t *testing.T) {
 	}
 }
 
+// Where Sanitize hides what follows, or leaves what a terminal does not draw or
+// draws elsewhere, CleanForeign has the text.
+func TestCleanForeign(t *testing.T) {
+	for in, want := range map[string]string{
+		"plain":                     "plain",
+		"\x1b[31mred\x1b[m\tx\r\ny": "red x y",
+		"a\x1b]0;title\ab":          "ab",
+		"a\x1b]0;title":             "a0;title",
+		"a\x9d0;title":              "a0;title",
+		"a\x1b[31":                  "a31",
+		"a\u202ecba\u2069":          "acba",
+		"a\U000e0062\U000e0063":     "a",
+		"\u0600a\u0600b\u200b":      "ab",
+		"a\xffb":                    "a\uFFFDb",
+		"e\u0301 日本 👩‍👩‍👧‍👦": "e\u0301 日本 👩‍👩‍👧‍👦",
+	} {
+		if got := CleanForeign(in); got != want {
+			t.Errorf("CleanForeign(%+q) = %+q, want %+q", in, got, want)
+		}
+	}
+}
+
 func TestOneLine(t *testing.T) {
 	if got, want := OneLine("\na\r\n\nb\n"), "a b"; got != want {
 		t.Errorf("OneLine = %q, want %q", got, want)

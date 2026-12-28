@@ -176,14 +176,19 @@ func TestTitleFit(t *testing.T) {
 		want               string
 	}{
 		{long, "", "61%", 24, "▸ … abcdefghijklmn…  61%"},
-		{long, "", "no way out of the room", 24, "▸ … abcdefghi…  no way o"},
+		{long, "", "no way out of the room", 24, "▸ … abcdefghi…  no way …"},
 		{long, "", "", 24, "▸ … abcdefghijklmnopqrs…"},
 		{"abc", "", "61%", 24, "▸ … abc              61%"},
 		{long[:20], "", "", 24, "▸ … abcdefghijklmnopqrst"}, // it just fits
 		{long[:15], "", "61%", 24, "▸ … abcdefghijklmno  61%"},
 		{long, "", "61%", 5, "▸ … …"},
-		{long, "", "61%", 9, "▸ … abcd…"}, // no room for any of the note
-		{long, "", "61%", 10, "▸ … ab…  6"},
+		{long, "", "61%", 9, "▸ … abcd…"},
+		{long, "", "61%", 10, "▸ … abcde…"}, // room for a cell of the note, but not to say that it was cut
+		{long, "", "6", 10, "▸ … ab…  6"},
+		{long, "", "61%", 12, "▸ … abc…  6…"},
+		{long, "", "日本", 12, "▸ … abcdefg…"}, // nor for half of a character
+		{long, "", "日本語", 14, "▸ … abcd…  日…"},
+		{long, "", "日本語", 16, "▸ … abcde…   日…"},
 		{long, "", "61%", 3, "▸ …"},
 		{long, "", "61%", 1, "▸"},
 		{"日本語", "", "", 9, "▸ … 日本…"},
@@ -197,7 +202,7 @@ func TestTitleFit(t *testing.T) {
 		{"move", "the big lamp", "61%", 17, "▸ … move · …  61%"},
 		{"move", "the big lamp", "61%", 15, "▸ … move …  61%"},
 		{"move", "the big lamp", "61%", 14, "▸ … move…  61%"}, // the title is whole, but not all there is
-		{"move", "the big lamp", "61%", 13, "▸ … move…  61"},  // half the room is the title's
+		{"move", "the big lamp", "61%", 13, "▸ … move…  6…"},  // half the room is the title's
 		{"move", "the big lamp", "", 8, "▸ … mov…"},
 		{"move", "日本語", "", 14, "▸ … move · 日…"},
 		{"move", "日本語", "", 13, "▸ … move · …"},
@@ -225,8 +230,11 @@ func TestTitleFit(t *testing.T) {
 			if c.Rep {
 				continue
 			}
-			cut := c.G == "…"
-			if got := text[c.Off : c.Off+c.N]; got != c.G && (!cut || c.Off+c.N != len(whole)) {
+			cut, end := c.G == "…", len(whole)
+			if c.Off >= end {
+				end = len(text)
+			}
+			if got := text[c.Off : c.Off+c.N]; got != c.G && (!cut || c.Off+c.N != end) {
 				t.Errorf("%d cells: %q stands for %q", tc.w, c.G, got)
 			}
 			if muted := cut || c.Off >= len(whole); (c.Role == uint8(ntconsole.RoleMuted)) != muted {
@@ -242,7 +250,7 @@ func TestCutRowSaysSo(t *testing.T) {
 	texts := append([]string{"a\u0600b", "\u0600", "x…", "क्षक्ष"}, hostile...)
 	for _, title := range texts {
 		for _, about := range texts {
-			for _, note := range []string{"", "61%", "日本語"} {
+			for _, note := range append([]string{"61%", "日本語"}, texts...) {
 				f := quietFeed(0)
 				b := f.Add(Info{Title: "x" + title, About: about, Note: note})
 				i := b.Info()
@@ -256,11 +264,13 @@ func TestCutRowSaysSo(t *testing.T) {
 					if got := ansi.StringWidth(rowText(row)); got > w {
 						t.Fatalf("%+q in %d cells is %d wide", rowText(row), w, got)
 					}
-					var shown []cells.Cell
+					var shown, noted []cells.Cell
 					cut := false
 					for _, c := range row.cells {
 						switch {
-						case c.Rep || c.Off >= len(whole) && c.G != "…":
+						case c.Rep:
+						case c.Off >= len(whole)+noteGap:
+							noted = append(noted, c)
 						case c.Role == uint8(ntconsole.RoleMuted):
 							cut = true
 							if c.G != "…" || c.Off+c.N != len(whole) {
@@ -284,9 +294,30 @@ func TestCutRowSaysSo(t *testing.T) {
 					if missing := cells.Width(all) > cells.Width(shown); missing != cut && w > 2 {
 						t.Fatalf("%+q in %d cells is drawn %+q: missing something %v, and says so %v", whole, w, rowText(row), missing, cut)
 					}
+					if len(noted) > 0 {
+						wantStart(t, i.Note, len(whole)+noteGap, noted)
+					}
 				}
 			}
 		}
+	}
+}
+
+// wantStart checks that shown, the cells of a row, are all of note, which is at
+// byte off of the text, or else its start and a "…" that stands for the rest.
+func wantStart(t *testing.T, note string, off int, shown []cells.Cell) {
+	t.Helper()
+	all := cells.Append(nil, note, off, uint8(ntconsole.RoleMuted))
+	if slices.Equal(shown, all) {
+		return
+	}
+	n := len(shown) - 1
+	end := shown[n]
+	if end.G != "…" || end.Role != uint8(ntconsole.RoleMuted) || end.Off+end.N != off+len(note) || n >= len(all) || end.Off != all[n].Off {
+		t.Fatalf("the note %+q ends with %+v", note, end)
+	}
+	if !slices.Equal(shown[:n], all[:n]) || cells.Width(shown[:n]) == 0 {
+		t.Fatalf("the note %+q is drawn %+v", note, shown)
 	}
 }
 

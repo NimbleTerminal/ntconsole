@@ -231,10 +231,16 @@ func TestCopyHasWhatWasCut(t *testing.T) {
 	gap := utf8.RuneCountInString(rows(c)[at][:strings.Index(rows(c)[at], "…  ")]) + 1
 	p.dragFrom(2, at, gap, at) // to the gap: all of the title, none of the note
 	wantCopy(t, c, "a long title that is cut")
-	p.dragFrom(19, at, 2, at) // from what is left of the note back to the start
-	if got, _ := c.TakeCopy(); !strings.HasPrefix(got, "a long title that is cut  and a") || got == all {
-		t.Errorf("copied %q", got)
+	// The … of the note is its last cell, and stands for the rest of it.
+	if row := rows(c)[at]; !strings.HasSuffix(row, "  and a …") {
+		t.Fatalf("the note is drawn %q", row)
 	}
+	p.dragFrom(19, at, 2, at)
+	wantCopy(t, c, all)
+	p.dragFrom(18, at, 2, at)
+	wantCopy(t, c, "a long title that is cut  and a")
+	p.dragFrom(19, at, 19, at+1)
+	wantCopy(t, c, "long note")
 	b.Update(func(i *Info) { i.Note = "" })
 	p.dragFrom(2, at, 19, at+1)
 	wantCopy(t, c, "a long title that is cut")

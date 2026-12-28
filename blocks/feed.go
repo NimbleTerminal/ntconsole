@@ -54,9 +54,11 @@ type Info struct {
 	// about, among others with the same title. In a row that neighbors share,
 	// at [Summary], it is left out, so that equal titles are counted there. A
 	// row too narrow for all is cut at its end, the title last, and ends with
-	// "…" then. A block without a title shows none.
+	// "…" then. A block without a title shows none. It is cleaned as the text of
+	// an [ntconsole.Question] is, since it may be what somebody else asked for.
 	About string
-	// Note is drawn at the right end of the title's row, such as "61%".
+	// Note is drawn at the right end of the title's row, such as "61%". It ends
+	// with "…" where only a part of it fits beside the title.
 	Note string
 	// State is drawn as a mark before the title.
 	State State
@@ -71,7 +73,7 @@ type Info struct {
 // clean is i with nothing in it that could disturb a row.
 func (i Info) clean() Info {
 	i.Title = cells.Sanitize(cells.OneLine(i.Title))
-	i.About = cells.Sanitize(cells.OneLine(i.About))
+	i.About = cells.CleanForeign(i.About)
 	i.Note = cells.Sanitize(cells.OneLine(i.Note))
 	if i.State >= numStates {
 		i.State = None

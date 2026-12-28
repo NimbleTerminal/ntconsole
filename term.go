@@ -271,7 +271,7 @@ func fitCells(cs []cell, most int) []cell {
 		if c.W == 0 {
 			// Left in a question only when it shows even by itself, as
 			// U+1171E does.
-			c.G = visible(c.G)
+			c.G = cells.Visible(c.G)
 			cs[i].G = c.G
 		}
 		switch wc := ansi.StringWidthWc(c.G); {

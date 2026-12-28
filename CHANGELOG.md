@@ -39,13 +39,15 @@ Added:
   if it fits, those for scrolling.
 - `blocks.Info` has an `About`, drawn after the title as in `inspect · the
   hall`. The row that neighbors share in `Summary` leaves it out, and counts
-  their equal titles. A copy of the title's row has it.
+  their equal titles. A copy of the title's row has it. It is cleaned as a
+  question's text is, so that nothing in it hides the rest.
 
 Fixed:
 
 - A line with U+FFFD followed by a combining mark shows the mark too.
-- A title that is too long for its row in `blocks` ends with `…`. It just
-  stopped, and part of a name could pass for the whole.
+- A title that is too long for its row in `blocks` ends with `…`, and so does
+  a note. They just stopped, and part of a name could pass for the whole, or
+  `6` for `61%`. A note with no room for a character and the `…` is left out.
 
 ## v0.2.0 (2026-12-27)
 
