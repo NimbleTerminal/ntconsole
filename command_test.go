@@ -101,6 +101,71 @@ func TestRegistryDispatch(t *testing.T) {
 	}
 }
 
+// Parse says what Dispatch would run, and runs nothing.
+func TestRegistryParse(t *testing.T) {
+	r := NewRegistry()
+	run := func(*Ctx, Invocation) error { t.Error("Parse ran a command"); return nil }
+	if err := errors.Join(
+		r.Register(Command{Name: "load", Aliases: []string{"ld"}, Run: run}),
+		r.Register(Command{Name: "say", RawArgs: true, Run: run}),
+		r.Register(Command{Name: "off", Disabled: func() string { t.Error("Parse asked Disabled"); return "no" }, Run: run}),
+	); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		line, command string // "" for a nil command
+		want          Invocation
+		err           string
+	}{
+		{line: ""},
+		{line: " \t\u00a0\r\n"},
+		{line: " LD\t'two words' x\u0085", command: "load",
+			want: Invocation{Name: "load", Raw: "LD\t'two words' x", ArgLine: "'two words' x", Args: []string{"two words", "x"}}},
+		{line: "say it's\n\"me\"", command: "say",
+			want: Invocation{Name: "say", Raw: "say it's\n\"me\"", ArgLine: "it's\n\"me\"", Args: []string{"it's", `"me"`}}},
+		{line: "off", command: "off", want: Invocation{Name: "off", Raw: "off"}},
+		{line: `ld "oops`, command: "load",
+			want: Invocation{Name: "load", Raw: `ld "oops`, ArgLine: `"oops`}, err: `unterminated " quote`},
+		{line: `nope "oops`, err: `unknown command "nope" — try help`},
+	} {
+		c, inv, err := r.Parse(tc.line)
+		name, got := "", ""
+		if c != nil {
+			name = c.Name
+		}
+		if err != nil {
+			got = err.Error()
+		}
+		if name != tc.command || got != tc.err || !reflect.DeepEqual(inv, tc.want) {
+			t.Errorf("Parse(%q) = %q, %#v, %q; want %q, %#v, %q", tc.line, name, inv, got, tc.command, tc.want, tc.err)
+		}
+	}
+}
+
+// Of what is wrong with a line Dispatch says first that the command is unknown,
+// then that it is unavailable, and then that a quote is open.
+func TestDispatchErrorOrder(t *testing.T) {
+	r := NewRegistry()
+	reason := "nothing is open"
+	if err := r.Register(Command{
+		Name:     "zoom",
+		Disabled: func() string { return reason },
+		Run:      func(*Ctx, Invocation) error { return nil },
+	}); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct{ line, reason, want string }{
+		{`nope "`, "nothing is open", `unknown command "nope" — try help`},
+		{`zoom "`, "nothing is open", "zoom is unavailable: nothing is open"},
+		{`zoom "`, "", `unterminated " quote`},
+	} {
+		reason = tc.reason
+		if err := r.Dispatch(&Ctx{}, tc.line); err == nil || err.Error() != tc.want {
+			t.Errorf("Dispatch(%q) = %v, want %q", tc.line, err, tc.want)
+		}
+	}
+}
+
 func TestRegistryRegisterClash(t *testing.T) {
 	r := NewRegistry()
 	run := func(*Ctx, Invocation) error { return nil }

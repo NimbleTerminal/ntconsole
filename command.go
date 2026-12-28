@@ -224,30 +224,51 @@ func (r *Registry) Commands() []*Command {
 	return out
 }
 
-// Dispatch runs one line, which carries no slash prefix. A blank line does
-// nothing. An unknown command, a disabled command, a bad quote (but for a
-// RawArgs command) and a command's own error all come back as errors.
-func (r *Registry) Dispatch(ctx *Ctx, line string) error {
+// Parse finds the command that line runs, and its arguments, and runs nothing.
+// It is for a program that judges a line before it runs: what it returns is what
+// [Registry.Dispatch] would run. line carries no slash prefix.
+//
+// A blank line gives a nil command and no error. An unknown command gives a nil
+// command and the error that Dispatch returns. Arguments that cannot be split, as
+// with an open quote, give the command, an Invocation with its Name, Raw and
+// ArgLine, and the error. Parse does not look at [Command.Disabled].
+func (r *Registry) Parse(line string) (*Command, Invocation, error) {
 	raw := strings.TrimSpace(line)
 	if raw == "" {
-		return nil
+		return nil, Invocation{}, nil
 	}
 	word, argLine := cutCommand(raw)
 	argLine = strings.TrimSpace(argLine)
 	c, ok := r.Lookup(word)
 	if !ok {
-		return unknownCommand(word)
+		return nil, Invocation{}, unknownCommand(word)
+	}
+	inv := Invocation{Name: c.Name, Raw: raw, ArgLine: argLine}
+	args, err := c.split(argLine)
+	if err != nil {
+		return c, inv, err
+	}
+	inv.Args = args
+	return c, inv, nil
+}
+
+// Dispatch runs one line, which carries no slash prefix. A blank line does
+// nothing. An unknown command, a disabled command, a bad quote (but for a
+// RawArgs command) and a command's own error all come back as errors.
+func (r *Registry) Dispatch(ctx *Ctx, line string) error {
+	c, inv, err := r.Parse(line)
+	if c == nil {
+		return err
 	}
 	if c.Disabled != nil {
 		if reason := c.Disabled(); reason != "" {
 			return errors.New(c.Name + " is unavailable: " + reason)
 		}
 	}
-	args, err := c.split(argLine)
 	if err != nil {
 		return err
 	}
-	return c.Run(ctx, Invocation{Name: c.Name, Raw: raw, ArgLine: argLine, Args: args})
+	return c.Run(ctx, inv)
 }
 
 func (r *Registry) runHelp(ctx *Ctx, inv Invocation) error {

@@ -176,3 +176,5 @@ But for esc and ctrl+c, a key answers only after the end of the question has bee
 ## Running a line from code
 
 `con.Run("/speed 20")` runs a line as if it had been entered: from a script, a key binding or [another process]({{< relref "remote" >}}). It is marked `⇢` in the log (`Options.RemoteMark` changes that), so that it cannot be mistaken for something typed, and it stays out of the history. The line being typed is left alone.
+
+A program that judges a line before it runs, such as one that takes lines from another program, asks `con.Registry.Parse` for the command that the line names and for its arguments, as the command would get them. It runs nothing. It takes the line without its slash, and does not look at `Disabled`.

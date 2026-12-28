@@ -6,6 +6,8 @@ Added:
 
 - `Ctx.Remote` reports whether a line came from `Model.Run` and not from the
   prompt, so that a command can refuse it.
+- `Registry.Parse` returns the command that a line would run, and its
+  arguments, without running it, for a program that judges a line first.
 - `Ctx.Ask` and `Model.Ask` ask a `Question` at the prompt, which one key
   answers: yes and no, or answers of your own. A key answers once the
   question's last row has been drawn and 400 ms have passed without a key. Esc
