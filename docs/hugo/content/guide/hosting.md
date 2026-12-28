@@ -103,7 +103,7 @@ Tell the console how large you draw it whenever that changes:
 g.con.SetSize(width, height/2, frame) // the same numbers you draw it with
 ```
 
-It then scrolls by the rows on screen, so a long line that wraps can be read to its end and a page is a page. Without a size it still works, but the scrolling keys move by whole log lines, and no [question](#questions) can be answered.
+It then scrolls by the rows on screen, so a long line that wraps can be read to its end and a page is a page. Without a size it still works, but the scrolling keys move by whole log lines, and no [question](#questions) can be read to its end. So none can be answered, but for one that was read before the size was taken away.
 
 The console cannot see how large the terminal is. If you draw more rows than it has, so that it cuts off the console's end, give the console no size for as long as that lasts:
 

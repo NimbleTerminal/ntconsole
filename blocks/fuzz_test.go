@@ -58,10 +58,16 @@ func (d *feed) key() ntconsole.Key {
 	return ntconsole.Key{Paste: true, Text: d.text()}
 }
 
+// aboutBits, where a role would be, says that an Info has an About.
+const aboutBits = 10
+
 func (d *feed) info() Info {
 	i := Info{Title: d.text(), Note: d.text()}
 	b := d.next()
 	i.State, i.Open, i.Role = State(b%8), b&8 != 0, ntconsole.Role(b>>4)
+	if b>>4 == aboutBits {
+		i.About, i.Role = d.text(), ntconsole.RoleNormal
+	}
 	if i.Role == ntconsole.RoleCursor { // a program that asks for a second cursor gets one
 		i.Role = ntconsole.RoleNormal
 	}
@@ -121,6 +127,9 @@ func (b session) open(i int, open byte) session { return append(b, 13, byte(i), 
 
 func (b session) add(title, note string, s State, open bool) session {
 	return append(b, 8).info(title, note, s, open)
+}
+func (b session) about(title, about, note string, s State) session {
+	return append(append(b, 8).info(title, note, s|aboutBits<<4, false), lenText(about)...)
 }
 func (b session) update(i int, title, note string, s State) session {
 	return append(b, 12, byte(i)).info(title, note, s, false)
@@ -213,7 +222,7 @@ func (c *Console) held() (all []string) {
 	defer c.Feed.mu.Unlock()
 	for _, b := range c.Feed.blocks {
 		if b.titled {
-			all = append(all, titleText(b.info.Title, b.info.Note), titleText(b.run.title(0), b.run.note()))
+			all = append(all, titleText(b.info.Title, b.info.About, b.info.Note), titleText(b.run.title(0), "", b.run.note()))
 		}
 		for i := range b.text {
 			all = append(all, b.at(i).line.Text())
@@ -403,6 +412,12 @@ func FuzzConsole(f *testing.F) {
 	for _, s := range hostile {
 		f.Add([]byte(session{}.size(12, 9).add(s, s, Running, true).text(0, s).log(ntconsole.KindOutput, s).write(s).
 			replace(0, s).run("/use "+s).keys("ctrl+o", "right", "shift+up", "ctrl+c").size(5, 5)))
+	}
+	// What a block is about, cut and whole, copied, shared, and changed.
+	for _, s := range append([]string{"the big lamp by the window"}, hostile...) {
+		f.Add([]byte(session{}.size(20, 8).about("move", s, "61%", Running).about("move", s, "", Done).keys("ctrl+o", "ctrl+c").taken().
+			mouse(ntconsole.MousePress, 2, 6, 1000).mouse(ntconsole.MouseDrag, 19, 6, 0).mouse(ntconsole.MouseRelease, 19, 6, 0).taken().
+			size(40, 8).detail(Summary).open(0, 1).update(0, "move", "", Failed).size(9, 8)))
 	}
 	for d := range numDetails {
 		b := sample(d)

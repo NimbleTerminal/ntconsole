@@ -141,11 +141,11 @@ func TestAppendRoles(t *testing.T) {
 
 func TestTitleIsOneLine(t *testing.T) {
 	f := quietFeed(0)
-	dirty := Info{Title: "a\r\nb\x1b[31m", Note: "x\ny"}
+	dirty := Info{Title: "a\r\nb\x1b[31m", About: "c\nd\x1b[m", Note: "x\ny"}
 	check := func(how string, b *Block) {
 		t.Helper()
-		if i := b.Info(); i.Title != "a b" || i.Note != "x y" {
-			t.Errorf("by %s: title %q, note %q", how, i.Title, i.Note)
+		if i := b.Info(); i.Title != "a b" || i.About != "c d" || i.Note != "x y" {
+			t.Errorf("by %s: title %q, about %q, note %q", how, i.Title, i.About, i.Note)
 		}
 	}
 	check("Add", f.Add(dirty))

@@ -406,6 +406,29 @@ func (g *player) fit(top, rows, width, height int, frame *ntconsole.Frame) {
 	}
 }
 
+// Without a size a question can't be read to its end, but one that was before can
+// still be answered.
+func TestQuestionReadBefore(t *testing.T) {
+	for _, read := range []bool{false, true} {
+		now := time.Unix(0, 0)
+		con, err := ntconsole.New(ntconsole.Options{Prompt: "> ", Now: func() time.Time { return now }})
+		must(t, err)
+		answer := "none"
+		con.Ask(ntconsole.Question{Text: "Sure?", Done: func(a string) error { answer = a; return nil }})
+		if read {
+			con.SetSize(40, 8, nil)
+			ntconsole.Layout(con.Screen(), 40, 8)
+		}
+		con.SetSize(0, 0, nil)
+		ntconsole.Layout(con.Screen(), 40, 8)
+		now = now.Add(time.Second)
+		con.Update(ntconsole.Key{Code: 'y', Text: "y"})
+		if want := map[bool]string{false: "none", true: "yes"}[read]; answer != want {
+			t.Errorf("read before: %v, and the answer to y is %q, want %q", read, answer, want)
+		}
+	}
+}
+
 // A question whose end the terminal cut off takes no answer.
 func TestCutOffQuestion(t *testing.T) {
 	now := time.Unix(0, 0)

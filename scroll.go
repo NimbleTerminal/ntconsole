@@ -19,8 +19,9 @@ import "nimbleterminal.dev/ntconsole/internal/cells"
 // nothing. The scrolling keys then move the log by the rows drawn, pgup and
 // pgdown by the page shown, and the oldest page stays a full one. Until it
 // is called, or after a call with a zero size, they move by entries, and
-// pgup and pgdown by [Model.PageSize], and no question can be answered (see
-// [Model.Ask]). A question goes back to its start when the width changes.
+// pgup and pgdown by [Model.PageSize]. A question cannot be read to its end
+// then, so none can be answered (see [Model.Ask]) but one that was read before.
+// A question goes back to its start when the width changes.
 func (m *Model) SetSize(w, h int, f *Frame) {
 	w, h = f.Inner(w, h)
 	if w > 0 && m.viewW > 0 && w != m.viewW {

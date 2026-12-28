@@ -5,6 +5,7 @@ package blocks
 import (
 	"fmt"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"unicode"
@@ -105,13 +106,13 @@ func TestDrawNormal(t *testing.T) {
 func TestDrawSummary(t *testing.T) {
 	f, bs := sample(t)
 	v := viewOf(f, Summary, 32)
-	wantDraw(t, v, "> /build all\n▸ … fetch sprites, com  1 failed")
+	wantDraw(t, v, "> /build all\n▸ … fetch sprites, co…  1 failed")
 	bs[0].run.open = true
 	_, rest, _ := strings.Cut(sampleNormal, "\n")
-	wantDraw(t, v, "> /build all\n▾ … fetch sprites, com  1 failed\n"+rest)
+	wantDraw(t, v, "> /build all\n▾ … fetch sprites, co…  1 failed\n"+rest)
 	bs[0].run.open = false
 	setState(bs[1], Done)
-	wantDraw(t, v, "> /build all\n▸ … fetch sprites, compile maps,")
+	wantDraw(t, v, "> /build all\n▸ … fetch sprites, compile maps…")
 }
 
 func TestDrawVerbose(t *testing.T) {
@@ -170,22 +171,40 @@ func TestMarks(t *testing.T) {
 func TestTitleFit(t *testing.T) {
 	const long = "abcdefghijklmnopqrstuvwxyz"
 	for _, tc := range []struct {
-		title, note string
-		w           int
-		want        string
+		title, about, note string
+		w                  int
+		want               string
 	}{
-		{long, "61%", 24, "▸ … abcdefghijklmno  61%"},
-		{long, "no way out of the room", 24, "▸ … abcdefghij  no way o"},
-		{long, "", 24, "▸ … abcdefghijklmnopqrst"},
-		{"abc", "61%", 24, "▸ … abc              61%"},
-		{long, "61%", 5, "▸ … a"},
-		{long, "61%", 9, "▸ … abcde"}, // no room for any of the note
-		{long, "61%", 10, "▸ … abc  6"},
-		{long, "61%", 3, "▸ …"},
-		{long, "61%", 1, "▸"},
+		{long, "", "61%", 24, "▸ … abcdefghijklmn…  61%"},
+		{long, "", "no way out of the room", 24, "▸ … abcdefghi…  no way o"},
+		{long, "", "", 24, "▸ … abcdefghijklmnopqrs…"},
+		{"abc", "", "61%", 24, "▸ … abc              61%"},
+		{long[:20], "", "", 24, "▸ … abcdefghijklmnopqrst"}, // it just fits
+		{long[:15], "", "61%", 24, "▸ … abcdefghijklmno  61%"},
+		{long, "", "61%", 5, "▸ … …"},
+		{long, "", "61%", 9, "▸ … abcd…"}, // no room for any of the note
+		{long, "", "61%", 10, "▸ … ab…  6"},
+		{long, "", "61%", 3, "▸ …"},
+		{long, "", "61%", 1, "▸"},
+		{"日本語", "", "", 9, "▸ … 日本…"},
+		{"日本語", "", "", 8, "▸ … 日…"}, // half of a character is not drawn
+
+		{"move", "the big lamp", "61%", 40, "▸ … move · the big lamp              61%"},
+		{"move", "the big lamp", "61%", 28, "▸ … move · the big lamp  61%"},
+		{"move", "the big lamp", "61%", 27, "▸ … move · the big la…  61%"},
+		{"move", "the big lamp", "", 22, "▸ … move · the big la…"},
+		{"move", "the big lamp", "61%", 18, "▸ … move · t…  61%"},
+		{"move", "the big lamp", "61%", 17, "▸ … move · …  61%"},
+		{"move", "the big lamp", "61%", 15, "▸ … move …  61%"},
+		{"move", "the big lamp", "61%", 14, "▸ … move…  61%"}, // the title is whole, but not all there is
+		{"move", "the big lamp", "61%", 13, "▸ … move…  61"},  // half the room is the title's
+		{"move", "the big lamp", "", 8, "▸ … mov…"},
+		{"move", "日本語", "", 14, "▸ … move · 日…"},
+		{"move", "日本語", "", 13, "▸ … move · …"},
+		{"move", "日本語", "", 17, "▸ … move · 日本語"},
 	} {
 		f := quietFeed(0)
-		b := f.Add(Info{Title: tc.title, Note: tc.note, State: Running})
+		b := f.Add(Info{Title: tc.title, About: tc.about, Note: tc.note, State: Running})
 		fmt.Fprint(b, "x")
 		v := viewOf(f, Normal, tc.w)
 		p := place{b.id, lineTitle}
@@ -193,20 +212,112 @@ func TestTitleFit(t *testing.T) {
 		if got := strings.TrimRight(rowText(r), " "); got != tc.want {
 			t.Errorf("%d cells: %q, want %q", tc.w, got, tc.want)
 		}
-		// Each cell stands for its part of the text a copy holds.
-		text := v.text(p)
-		if want := strings.TrimSuffix(tc.title+"  "+tc.note, "  "); text != want {
+		// Each cell stands for its part of the text a copy holds, and the last
+		// of what was cut for all that is missing.
+		text, whole := v.text(p), tc.title
+		if tc.about != "" {
+			whole += " · " + tc.about
+		}
+		if want := strings.TrimSuffix(whole+"  "+tc.note, "  "); text != want {
 			t.Errorf("text %q, want %q", text, want)
 		}
 		for _, c := range r.cells {
-			if !c.Rep && text[c.Off:c.Off+c.N] != c.G {
-				t.Errorf("%d cells: %q stands for %q", tc.w, c.G, text[c.Off:c.Off+c.N])
+			if c.Rep {
+				continue
 			}
-			if noted := c.Off >= len(tc.title); !c.Rep && (c.Role == uint8(ntconsole.RoleMuted)) != noted {
+			cut := c.G == "…"
+			if got := text[c.Off : c.Off+c.N]; got != c.G && (!cut || c.Off+c.N != len(whole)) {
+				t.Errorf("%d cells: %q stands for %q", tc.w, c.G, got)
+			}
+			if muted := cut || c.Off >= len(whole); (c.Role == uint8(ntconsole.RoleMuted)) != muted {
 				t.Errorf("%d cells: %q has role %d", tc.w, c.G, c.Role)
 			}
 		}
 	}
+}
+
+// A row that is cut says so, and one that is not does not: whatever is in it, it
+// is the start of the text, as wide as fits.
+func TestCutRowSaysSo(t *testing.T) {
+	texts := append([]string{"a\u0600b", "\u0600", "x…", "क्षक्ष"}, hostile...)
+	for _, title := range texts {
+		for _, about := range texts {
+			for _, note := range []string{"", "61%", "日本語"} {
+				f := quietFeed(0)
+				b := f.Add(Info{Title: "x" + title, About: about, Note: note})
+				i := b.Info()
+				whole := i.Title
+				if i.About != "" {
+					whole += " · " + i.About
+				}
+				for w := range 60 {
+					v := viewOf(f, Normal, w)
+					row := v.row(place{b.id, lineTitle}, 0)
+					if got := ansi.StringWidth(rowText(row)); got > w {
+						t.Fatalf("%+q in %d cells is %d wide", rowText(row), w, got)
+					}
+					var shown []cells.Cell
+					cut := false
+					for _, c := range row.cells {
+						switch {
+						case c.Rep || c.Off >= len(whole) && c.G != "…":
+						case c.Role == uint8(ntconsole.RoleMuted):
+							cut = true
+							if c.G != "…" || c.Off+c.N != len(whole) {
+								t.Fatalf("%+q in %d cells: the end is %+v", whole, w, c)
+							}
+						case cut:
+							t.Fatalf("%+q in %d cells: %q comes after the cut", whole, w, c.G)
+						default:
+							shown = append(shown, c)
+						}
+					}
+					all := cells.Append(nil, i.Title, 0, 0)
+					if i.About != "" {
+						all = append(cells.Append(all, " · ", 0, 0), cells.Append(nil, i.About, 0, 0)...)
+					}
+					for n, c := range shown {
+						if c.G != all[n].G {
+							t.Fatalf("%+q in %d cells: cell %d is %q, want %q", whole, w, n, c.G, all[n].G)
+						}
+					}
+					if missing := cells.Width(all) > cells.Width(shown); missing != cut && w > 2 {
+						t.Fatalf("%+q in %d cells is drawn %+q: missing something %v, and says so %v", whole, w, rowText(row), missing, cut)
+					}
+				}
+			}
+		}
+	}
+}
+
+// What a block is about is on its own row only. Where neighbors share one, equal
+// titles are counted.
+func TestAboutInSharedRow(t *testing.T) {
+	f := quietFeed(0)
+	for _, about := range []string{"the hall", "the yard", "the roof"} {
+		fmt.Fprint(f.Add(Info{Title: "inspect", About: about, Note: "trusted", State: Done}), "ok")
+	}
+	v := viewOf(f, Summary, 40)
+	wantDraw(t, v, "▸ ✓ inspect ×3")
+	p, _ := v.first()
+	if got := v.text(p); got != "inspect ×3" {
+		t.Errorf("a copy of the shared row is %q", got)
+	}
+	f.Blocks()[0].run.open = true
+	wantDraw(t, v, `▾ ✓ inspect ×3
+▸ ✓ inspect · the hall           trusted
+▸ ✓ inspect · the yard           trusted
+▸ ✓ inspect · the roof           trusted`)
+	f.Blocks()[1].Update(func(i *Info) { i.About = "" })
+	f.Blocks()[2].Update(func(i *Info) { i.Title, i.About = "", "the cellar" }) // it keeps its title
+	wantDraw(t, v, `▾ ✓ inspect ×3
+▸ ✓ inspect · the hall           trusted
+▸ ✓ inspect                      trusted
+▸ ✓ inspect · the cellar         trusted`)
+	// One alone has its own row at every level.
+	f = quietFeed(0)
+	f.Add(Info{Title: "inspect", About: "the hall"})
+	wantDraw(t, viewOf(f, Summary, 40), "  inspect · the hall")
 }
 
 func TestHandBeatsLevel(t *testing.T) {
@@ -259,7 +370,10 @@ func TestSharedRowIsCut(t *testing.T) {
 		}
 		v := viewOf(f, Summary, 40)
 		p, _ := v.first()
-		if got, want := rowText(v.row(p, 0)), "step 00000, step 00001, "; !strings.Contains(got, want) {
+		if got := rowText(v.row(p, 0)); !strings.Contains(got, "…  "+strconv.Itoa(n)+" failed") {
+			t.Errorf("%d blocks are drawn %q, which does not say that there are more", n, got)
+		}
+		if got, want := rowText(v.row(p, 0)), "step 00000, step 00001"; !strings.Contains(got, want) {
 			t.Errorf("%d blocks are drawn %q", n, got)
 		}
 		c := v.row(p, 0).cells

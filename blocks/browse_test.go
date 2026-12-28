@@ -184,11 +184,11 @@ func TestBrowseCopies(t *testing.T) {
 		press(c, "ctrl+o", "up", "right", "ctrl+c")
 		wantCopy(t, c, "hall-2.txt:14: no way out of the room")
 		atPrompt(t, c, "")
-		c.Feed.Add(Info{Title: "no text", Note: "yet"})
+		c.Feed.Add(Info{Title: "no text", About: "at all", Note: "yet"})
 		press(c, "ctrl+o")
 		wantHint(t, c, hintEmpty)
 		press(c, "right", "ctrl+c")
-		wantCopy(t, c, "no text  yet")
+		wantCopy(t, c, "no text · at all  yet")
 		press(c, "ctrl+t", "ctrl+t") // Summary
 		press(c, "ctrl+o", "ctrl+c")
 		wantCopy(t, c, "fetch sprites, compile maps, pack sounds, no text  1 failed")

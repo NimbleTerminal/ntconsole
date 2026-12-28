@@ -329,7 +329,7 @@ func TestFrameAllocs(t *testing.T) {
 				c.SetDetail(d)
 				got[i] = frameAllocs(c)
 			}
-			if got[1] > got[0]+2 {
+			if got[1] > got[0]+4 { // a shared row that is cut has a span more, for its …
 				t.Errorf("%v, in one block %v: a frame makes %v allocations with 100 lines and %v with 9,800", d, one, got[0], got[1])
 			}
 		}

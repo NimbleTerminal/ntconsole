@@ -59,10 +59,13 @@ The function given to `Update` runs with the blocks locked, so it should only se
 | `Info` | Is |
 | --- | --- |
 | `Title` | the block's row. Without one, a block is plain text that never closes |
+| `About` | drawn after the title: what this one is about, among others with the same title |
 | `Note` | drawn at the right end of the row: a time, a percentage, an error |
 | `State` | the mark before the title: `Running` …, `Done` ✓, `Failed` ✗, `Skipped` –, or `None` |
 | `Open` | whether the block starts open |
 | `Role` | the color of the text given to `Write` from then on, in the middle of a line too |
+
+With an `About` a row reads `inspect · the north hall`. A row that is too narrow for all of it is cut at the end of that, and then of the title, and ends with `…`. The note keeps its place.
 
 A block is an `io.Writer`. As in the log, colors and control sequences are removed from the text. For text with colors, such as code or a diff, `Append` adds lines with roles:
 
@@ -92,6 +95,8 @@ In `Summary`, the build above is:
 ▸ … fetch sprites, compile maps, pack sounds    1 failed
 >
 ```
+
+`About` is left out of such a row, so that blocks with the same title are counted: `inspect ×3`.
 
 Opening or closing a block by hand counts for more than the level, until another level is chosen. `con.SetOpen` does the same from code, and scrolls to the block it opens.
 

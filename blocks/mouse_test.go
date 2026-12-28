@@ -9,6 +9,7 @@ import (
 	"strings"
 	"testing"
 	"time"
+	"unicode/utf8"
 
 	"nimbleterminal.dev/ntconsole"
 )
@@ -227,7 +228,7 @@ func TestCopyHasWhatWasCut(t *testing.T) {
 	const all = "a long title that is cut  and a long note"
 	p.dragFrom(2, at, 19, at+1)
 	wantCopy(t, c, all)
-	gap := strings.Index(rows(c)[at][2:], "  ") + 2
+	gap := utf8.RuneCountInString(rows(c)[at][:strings.Index(rows(c)[at], "…  ")]) + 1
 	p.dragFrom(2, at, gap, at) // to the gap: all of the title, none of the note
 	wantCopy(t, c, "a long title that is cut")
 	p.dragFrom(19, at, 2, at) // from what is left of the note back to the start
@@ -237,6 +238,18 @@ func TestCopyHasWhatWasCut(t *testing.T) {
 	b.Update(func(i *Info) { i.Note = "" })
 	p.dragFrom(2, at, 19, at+1)
 	wantCopy(t, c, "a long title that is cut")
+	// The … stands for what was cut, and is an end of its own.
+	dots := len([]rune(strings.TrimRight(rows(c)[at], " "))) - 1
+	p.dragFrom(2, at, dots, at)
+	wantCopy(t, c, "a long title that is cut")
+	p.dragFrom(2, at, dots-1, at)
+	wantCopy(t, c, "a long title that")
+	p.dragFrom(dots, at, dots, at+1)
+	wantCopy(t, c, " is cut")
+	// What the block is about is copied with its title.
+	b.Update(func(i *Info) { i.Title, i.About, i.Note = "move", "the big lamp", "61%" })
+	p.dragFrom(2, at, 19, at+1)
+	wantCopy(t, c, "move · the big lamp  61%")
 }
 
 func TestCopyOnRelease(t *testing.T) {

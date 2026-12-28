@@ -100,23 +100,22 @@ func Truncate(cs []Cell, w int) []Cell {
 	return cs
 }
 
-// Fit returns the longest start of text, a span that starts at byte off of its
-// line, that fits in w cells. It is Truncate of Append, but reads no more of
-// text than it returns.
-func Fit(text string, off int, role uint8, w int) []Cell {
-	cs := make([]Cell, 0, max(0, min(w, len(text))))
+// Fit appends to dst the longest start of text, a span that starts at byte off
+// of its line, that fits in w cells, and says whether that is all of it. It is
+// Truncate of Append, but reads no more of text than it appends.
+func Fit(dst []Cell, text string, off int, role uint8, w int) (cs []Cell, all bool) {
 	for used := 0; text != ""; {
 		g, _ := FirstGrapheme(text)
-		n := len(cs)
-		cs = Append(cs, g, off, role)
-		if len(cs) > n {
-			if used += cs[n].W; used > w {
-				return cs[:n]
+		n := len(dst)
+		dst = Append(dst, g, off, role)
+		if len(dst) > n {
+			if used += dst[n].W; used > w {
+				return dst[:n], false
 			}
 		}
 		text, off = text[len(g):], off+len(g)
 	}
-	return cs
+	return dst, true
 }
 
 // Wrap breaks cs into rows of at most w cells. It breaks after a space when

@@ -402,25 +402,31 @@ func (v view) text(p place) string {
 	switch p.line {
 	case lineShared:
 		r := v.feed.at(p.block).run
-		return titleText(r.title(0), r.note())
+		return titleText(r.title(0), "", r.note())
 	case lineTitle:
 		b := v.feed.at(p.block)
-		return titleText(b.info.Title, b.info.Note)
+		return titleText(b.info.Title, b.info.About, b.info.Note)
 	case lineLost:
 		return ""
 	}
 	return v.line(p).line.Text()
 }
 
-// noteGap is the fewest cells between a title and its note, and the spaces
-// between them in a copy.
-const noteGap = 2
+// aboutGap is between a title and what the block is about, and noteGap is the
+// fewest cells before a note, and the spaces before it in a copy.
+const (
+	aboutGap = " · "
+	noteGap  = 2
+)
 
-func titleText(title, note string) string {
-	if note == "" {
-		return title
+func titleText(title, about, note string) string {
+	if about != "" {
+		title += aboutGap + about
 	}
-	return title + "  " + note
+	if note != "" {
+		title += "  " + note
+	}
+	return title
 }
 
 // titleCells is the title's row of b, and the length of its text.
@@ -429,15 +435,15 @@ func (v view) titleCells(b *Block) ([]cells.Cell, int) {
 	if len(b.text) > 0 {
 		fold = foldMark(v.open(b))
 	}
-	return v.titleRow(fold, b.info.State, b.info.Title, len(b.info.Title), b.info.Note)
+	return v.titleRow(fold, b.info.State, b.info.Title, b.info.About, len(b.info.Title), b.info.Note)
 }
 
 // sharedCells is the row a run shares, and the length of its text.
 func (v view) sharedCells(r *run) ([]cells.Cell, int) {
 	// Each title after the first takes two cells or more, with its comma, so
-	// these are enough to fill the row.
+	// these are more than the row has room for.
 	some := r.title(v.w/2 + 2)
-	return v.titleRow(foldMark(r.open), r.state(), some, titlesLen(r.titles), r.note())
+	return v.titleRow(foldMark(r.open), r.state(), some, "", titlesLen(r.titles), r.note())
 }
 
 func foldMark(open bool) rune {
@@ -447,11 +453,11 @@ func foldMark(open bool) rune {
 	return '▸'
 }
 
-// titleRow lays out one row: the marks, the start of title that fits, and the
-// note at the right end. A title that does not fit beside its note is cut
-// first, but to no less than half the room. titleLen is the length of the
-// whole title, of which title may be only the start.
-func (v view) titleRow(fold rune, state State, title string, titleLen int, note string) (cs []cells.Cell, textLen int) {
+// titleRow lays out one row: the marks, the title and what the block is about,
+// and the note at the right end. What does not fit beside the note is cut
+// first, from its end, but to no less than half the room. titleLen is the
+// length of the whole title, of which title may be only the start.
+func (v view) titleRow(fold rune, state State, title, about string, titleLen int, note string) (cs []cells.Cell, textLen int) {
 	const muted = uint8(ntconsole.RoleMuted)
 	blank := cells.Cell{G: " ", W: 1, Rep: true}
 	cs = make([]cells.Cell, 0, max(4, v.w))
@@ -466,7 +472,12 @@ func (v view) titleRow(fold rune, state State, title string, titleLen int, note 
 	case Skipped:
 		cs = append(cs, cells.Cell{G: "–", W: 1, Rep: true, Role: muted}, blank)
 	}
-	textLen = titleLen
+	parts, headLen := [...]string{title, "", ""}, titleLen
+	if about != "" {
+		parts[1], parts[2] = aboutGap, about
+		headLen += len(aboutGap) + len(about)
+	}
+	textLen = headLen
 	if note != "" {
 		textLen += noteGap + len(note)
 	}
@@ -474,20 +485,47 @@ func (v view) titleRow(fold rune, state State, title string, titleLen int, note 
 	if room <= 0 {
 		return cells.Truncate(cs, v.w), textLen
 	}
-	tc := cells.Fit(title, 0, uint8(ntconsole.RoleNormal), room)
-	if note != "" {
-		nc := cells.Fit(note, titleLen+noteGap, muted, room)
-		cut := cells.Truncate(tc, max(room-noteGap-cells.Width(nc), (room+1)/2))
-		used := cells.Width(cut)
-		if nc = cells.Truncate(nc, room-used-noteGap); cells.Width(nc) > 0 {
-			cs = append(cs, cut...)
-			for range room - used - cells.Width(nc) {
-				cs = append(cs, blank)
-			}
-			return append(cs, nc...), textLen
+	head, all, off := make([]cells.Cell, 0, room), true, 0
+	for _, part := range parts { // each by itself, as they may be of any length
+		if all {
+			head, all = cells.Fit(head, part, off, uint8(ntconsole.RoleNormal), room-cells.Width(head))
+			off += len(part)
 		}
 	}
-	return append(cs, tc...), textLen
+	// cut is as much of head as shows in w cells, and 1 if there is more, which
+	// takes a cell then.
+	cut := func(w int) (kept []cells.Cell, more int) {
+		if all && cells.Width(head) <= w {
+			return head, 0
+		}
+		return cells.Truncate(head, w-1), 1
+	}
+	kept, more := cut(room)
+	var nc []cells.Cell
+	if note != "" {
+		nc, _ = cells.Fit(make([]cells.Cell, 0, min(room, len(note))), note, headLen+noteGap, muted, room)
+		beside, m := cut(max(room-noteGap-cells.Width(nc), (room+1)/2))
+		if nc = cells.Truncate(nc, room-cells.Width(beside)-m-noteGap); cells.Width(nc) > 0 {
+			kept, more = beside, m
+		} else {
+			nc = nil
+		}
+	}
+	cs = append(cs, kept...)
+	if more > 0 { // it stands for all that is missing, for a mouse and a copy too
+		at := 0
+		if n := len(kept); n > 0 {
+			at = kept[n-1].Off + kept[n-1].N
+		}
+		cs = append(cs, cells.Cell{G: "…", W: 1, Off: at, N: headLen - at, Role: muted})
+	}
+	if nc != nil {
+		for range room - cells.Width(kept) - more - cells.Width(nc) {
+			cs = append(cs, blank)
+		}
+		cs = append(cs, nc...)
+	}
+	return cs, textLen
 }
 
 // lostCells is the row that says how many lines of b the limit has taken.

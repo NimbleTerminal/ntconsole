@@ -445,10 +445,11 @@ func (c *Console) ClearSelection() {
 func (c *Console) DragPastEdge() bool { return c.sel.dragging && c.sel.edge != 0 }
 
 // Selection returns the selected text: the selected part of each line, its
-// trailing spaces trimmed, joined by newlines. A wrapped line is one line, a
-// title is followed by two spaces and its note, and the marks, the indent and
-// the text of closed blocks are not in it. ok is false when nothing is
-// selected, or only blanks.
+// trailing spaces trimmed, joined by newlines. A wrapped line is one line. A
+// title is followed by what its row has after it: " · " and [Info].About, two
+// spaces and the note. The marks, the indent and the text of closed blocks are
+// not in it. What a row has no room for is behind its "…", and is selected with
+// that. ok is false when nothing is selected, or only blanks.
 func (c *Console) Selection() (text string, ok bool) {
 	if !c.sel.on {
 		return "", false

@@ -301,7 +301,8 @@ func (v view) hint(at place) ntconsole.Line {
 		text = strings.Join(parts, sep)
 	}
 	n := 0
-	for _, cell := range cells.Fit(text, 0, 0, max(0, v.w-1)) {
+	fits, _ := cells.Fit(nil, text, 0, 0, max(0, v.w-1))
+	for _, cell := range fits {
 		n = cell.Off + cell.N
 	}
 	return ntconsole.Line{{Text: text[:n], Role: ntconsole.RoleMuted}}
