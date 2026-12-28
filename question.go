@@ -308,11 +308,15 @@ func (q *asked) answer(k Key) (Action, bool) {
 // answered or dismissed; Ask itself returns at once. The line being typed comes
 // back after it.
 //
-// A key answers only once the last row of the question has been drawn and it has
-// shown for 400 ms with no key pressed. So the Model has to know its size: see
-// [Model.SetSize]. Esc does not wait for the last row: after the 400 ms it gives
-// the answer that has esc, or else dismisses the question. Ctrl+c dismisses it at
-// any time. Ask belongs to the UI goroutine, as Update does.
+// A key answers only once the last row of the question has been drawn, so the
+// Model has to know its size: see [Model.SetSize]. And 400 ms must have passed
+// since the question was first drawn, and since the last key that came to it and
+// did nothing. So a line typed at a question answers nothing, unless it begins
+// with an answer's key. Keys that scroll, those in Options.Reserved, those that
+// act on a selection, and one without a name, such as shift by itself, do not
+// start the 400 ms again. Esc does not wait for the last row: after the 400 ms it
+// gives the answer that has esc, or else dismisses the question. Ctrl+c dismisses
+// it at any time. Ask belongs to the UI goroutine, as Update does.
 func (m *Model) Ask(q Question) { m.questions = append(m.questions, newAsked(q)) }
 
 // Asking returns the text of the question showing, if there is one. A program
@@ -380,15 +384,23 @@ func (m *Model) now() time.Time {
 	return time.Now()
 }
 
-// startWait starts q's askSettle, again if it was running. At its end the program
-// is woken, to draw the answers as open.
+// startWait starts q's askSettle, again if it was running or over. At its end the
+// program is woken, to draw the answers as open.
 func (m *Model) startWait(q *asked) {
-	q.since = m.now()
+	q.since, q.waited = m.now(), false
 	m.stopWake()
 	m.askWake = time.AfterFunc(askSettle, m.Log.Wake)
 }
 
-// waitOver reports whether q's askSettle is over. Once it is, it stays so.
+// unshow makes q, the first in the queue, count as not drawn yet. What was read
+// of it stays read.
+func (m *Model) unshow(q *asked) {
+	q.drawn, q.waited = false, false
+	m.stopWake()
+}
+
+// waitOver reports whether q's askSettle is over. Once it is, it stays so until
+// startWait.
 func (m *Model) waitOver(q *asked) bool {
 	if q.drawn && !q.waited {
 		q.waited = m.now().Sub(q.since) >= askSettle
@@ -509,24 +521,26 @@ func (m *Model) questionKey(k Key) bool {
 		m.answered(q, "", "no answer") // at any time, so that there is always a way out
 		return true
 	}
-	if m.scrollKeys(k) || !q.drawn {
-		return true
-	}
-	if !m.waitOver(q) {
-		m.startWait(q)
-		return true
-	}
-	if k.Paste || k.Repeat {
+	if m.scrollKeys(k) || !q.drawn || nameless(k) {
 		return true
 	}
 	esc := k.Mod == 0 && k.Code == KeyEsc
-	if a, ok := q.answer(k); ok && (esc || q.ended) {
+	switch a, ok := q.answer(k); {
+	case k.Paste, k.Repeat, !m.waitOver(q):
+	case ok && (esc || q.ended):
 		m.answered(q, a.ID, a.Label)
-	} else if esc {
+		return true
+	case esc:
 		m.answered(q, "", "no answer")
+		return true
 	}
+	m.startWait(q) // one rule for every key that does nothing: it may be part of a line
 	return true
 }
+
+// nameless reports whether k is a key that has no name here. Where all keys are
+// reported, shift is such a one, before each capital.
+func nameless(k Key) bool { return k.Code == 0 && k.Text == "" && !k.Paste }
 
 // answered ends q with the answer that has id, "" for none, logged as label.
 func (m *Model) answered(q *asked, id, label string) {

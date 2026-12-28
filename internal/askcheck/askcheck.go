@@ -36,7 +36,7 @@ type TB interface {
 type Key struct {
 	Esc, CtrlC, Paste, Repeat bool
 	Scrolls                   bool // it is one of the scrolling keys
-	Elsewhere                 bool // it is not for a question: reserved, or for a selection
+	Elsewhere                 bool // it is not for a question: reserved, for a selection, or without a name
 }
 
 // AskFunc asks the console a question with the default answers.
@@ -49,18 +49,19 @@ type Layout func(w, h, log int) (rows []string, marks []bool)
 
 // Book is the questions asked of one console.
 type Book struct {
-	t   TB
-	now func() time.Time
-	ask AskFunc
-	qs  []*question
-	key *Key // the one being pressed
+	t     TB
+	now   func() time.Time
+	ask   AskFunc
+	qs    []*question
+	key   *Key // the one being pressed
+	sized bool // the console has a size
 }
 
 type question struct {
 	text, body           string // as asked
 	tag                  string // the last line of its body, which no other has
 	live, done, gone     bool
-	drawn, ended, waited bool      // a row, the last row, and settle without a key
+	drawn, ended, waited bool      // a row, the last row, and settle without a key before the one being pressed
 	quiet                time.Time // when the last wait for that began
 }
 
@@ -113,18 +114,33 @@ func (b *Book) front() *question {
 	return nil
 }
 
-// Press is called for every key, with press giving it to the console.
+// Press is called for every key, with press giving it to the console. A key for
+// the question that does not end it starts its wait again, however long it has
+// shown, so that no line of text answers but by its first character.
 func (b *Book) Press(k Key, press func()) {
-	if q := b.front(); q != nil && q.drawn && !q.waited && !k.Elsewhere && !k.Scrolls && !k.CtrlC {
-		if now := b.now(); now.Sub(q.quiet) >= settle {
-			q.waited = true
-		} else {
-			q.quiet = now // a key in the wait starts it again
-		}
+	q := b.front()
+	if q != nil && (!q.drawn || k.Elsewhere || k.Scrolls) {
+		q = nil // not one that the key counts for
+	}
+	if q != nil {
+		q.waited = b.now().Sub(q.quiet) >= settle
 	}
 	b.key = &k
 	press()
 	b.key = nil
+	if q != nil {
+		q.waited, q.quiet = false, b.now()
+	}
+}
+
+// Size is called when the console is told its size: sized is false for none. A
+// question that shows when it has one again has to be drawn anew, and to wait
+// from then on. What was read of it stays read.
+func (b *Book) Size(sized bool) {
+	if q := b.front(); q != nil && sized && !b.sized {
+		q.drawn = false
+	}
+	b.sized = sized
 }
 
 func (b *Book) answered(q *question, answer string) {

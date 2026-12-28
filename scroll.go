@@ -22,6 +22,11 @@ import "nimbleterminal.dev/ntconsole/internal/cells"
 // pgup and pgdown by [Model.PageSize]. A question cannot be read to its end
 // then, so none can be answered (see [Model.Ask]) but one that was read before.
 // A question goes back to its start when the width changes.
+//
+// Call it with a zero size when the console is hidden. The question that shows
+// counts as not drawn yet when there is a size again, and so its 400 ms begin
+// with the next frame. Otherwise they run out while nobody sees it, and the first
+// key typed as the console opens can answer it.
 func (m *Model) SetSize(w, h int, f *Frame) {
 	w, h = f.Inner(w, h)
 	if w > 0 && m.viewW > 0 && w != m.viewW {
@@ -30,7 +35,11 @@ func (m *Model) SetSize(w, h int, f *Frame) {
 	if w != m.viewW && len(m.questions) > 0 {
 		m.questions[0].top = 0
 	}
+	was := m.sized()
 	m.viewW, m.viewH = max(0, w), max(0, h)
+	if !was && m.sized() && len(m.questions) > 0 {
+		m.unshow(m.questions[0])
+	}
 }
 
 func (m *Model) sized() bool { return m.viewW > 0 && m.viewH > 0 }

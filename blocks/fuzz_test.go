@@ -52,6 +52,9 @@ func (d *feed) key() ntconsole.Key {
 		return ntconsole.Key{Code: ntconsole.KeyUp, Mod: ntconsole.ModAlt}
 	case 4:
 		s := d.text()
+		if s == "" {
+			return ntconsole.Key{} // one without a name, such as shift by itself
+		}
 		r, _ := utf8.DecodeRuneInString(s)
 		return ntconsole.Key{Code: r, Text: s}
 	}
@@ -192,7 +195,7 @@ func (c *Console) pressed(k ntconsole.Key) askcheck.Key {
 	a.Esc = isKey(k, 0, ntconsole.KeyEsc)
 	a.CtrlC = !k.Repeat && isKey(k, ntconsole.ModCtrl, 'c')
 	_, reserved := c.reserved.Match(k)
-	a.Elsewhere = reserved || c.Keys.Detail.Matches(k) || (a.Esc || a.CtrlC) && c.HasSelection()
+	a.Elsewhere = reserved || c.Keys.Detail.Matches(k) || (a.Esc || a.CtrlC) && c.HasSelection() || k == ntconsole.Key{Repeat: k.Repeat}
 	return a
 }
 
@@ -367,6 +370,9 @@ func (b session) gone() session         { return append(b, 16, 1) }
 func (b session) wait(ms int) session   { return append(b, 16, 2, byte(ms/4)) }
 func (b session) held(n string) session { return append(append(b, 16, 3), session{}.keys(n)[1:]...) }
 func (b session) hide() session         { return append(b, 16, 4) } // or shows again
+func (b session) line(pace int, s string) session {
+	return append(append(b, 16, 5, byte(pace)), lenText(s)...) // a key each pace ms
+}
 
 // ask asks a question, with a Live if live, and one whose Done asks it again if
 // again.
@@ -471,6 +477,15 @@ func FuzzConsole(f *testing.F) {
 	f.Add([]byte(slices.Clone(asked).keys("esc").wait(500).keys("esc").askTwice("Again?", "").wait(500).keys("n", "y").wait(500).keys("y")))
 	// A key 300 ms in starts the 400 ms again.
 	f.Add([]byte(sample(Normal).ask("Delete?", "", false).wait(300).keys("x").wait(300).keys("y").wait(500).keys("y")))
+	// Lines of text, typed long after the question was first drawn.
+	for _, line := range []string{"try again", "why is that", "only the lamp", "/play"} {
+		f.Add([]byte(sample(Normal).ask("Delete?", "", false).wait(1000).line(80, line).wait(500).keys("y")))
+	}
+	// Other keys after the wait: one held, and one before its end shows.
+	f.Add([]byte(slices.Clone(asked).wait(500).keys("y", "ctrl+end", "y").wait(500).held("y").keys("y").wait(500).keys("alt+up", "y").wait(500).keys("y")))
+	// Without a size for a while, as when the console is hidden.
+	f.Add([]byte(sample(Normal).ask("Delete?", "", false).wait(1000).hide().size(0, 0).wait(1000).size(32, 8).hide().
+		wait(12).keys("y").wait(500).keys("y")))
 	// Scrolled back: gone by its Live, with one waiting
 	// behind it, and asked while the console is hidden.
 	f.Add([]byte(sample(Verbose).keys("pgup").ask("One?", "", true).ask("Two?", "", true).wait(500).keys("ctrl+c").
@@ -539,6 +554,7 @@ func FuzzConsole(f *testing.F) {
 					frame = &ntconsole.Frame{Title: "console", Dim: b%4 == 3}
 				}
 				c.SetSize(w, h, frame)
+				book.Size(c.sized())
 			case 6:
 				c.Run(d.text())
 			case 7:
@@ -566,7 +582,7 @@ func FuzzConsole(f *testing.F) {
 					c.Browse()
 				}
 			case 16:
-				switch d.next() % 5 {
+				switch d.next() % 6 {
 				case 0:
 					text, body, flags := d.text(), d.text(), d.next()
 					book.Ask(text, body, flags&1 != 0, flags&2 != 0)
@@ -580,6 +596,15 @@ func FuzzConsole(f *testing.F) {
 					press(k)
 				case 4:
 					hidden = !hidden
+				case 5: // a line of text, a key at a time
+					pace := time.Duration(d.next()) * time.Millisecond
+					for _, r := range d.text() {
+						now = now.Add(pace)
+						press(ntconsole.Key{Code: r, Text: string(r)})
+						if !hidden {
+							s = checkConsole(t, c, book, w, h, frame, len(bs) == 0)
+						}
+					}
 				}
 			}
 			if hidden {

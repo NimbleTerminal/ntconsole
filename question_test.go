@@ -74,6 +74,20 @@ func (a *asker) typed(s string) bool {
 	return used
 }
 
+// typedAt is s typed at a key each ms milliseconds, with a frame after each.
+func (a *asker) typedAt(ms int, s string) {
+	for _, r := range s {
+		a.wait(ms)
+		a.typed(string(r))
+		a.draw()
+	}
+}
+
+// open reports whether the answers are drawn as they are once one can be given.
+func (a *asker) open() bool {
+	return slices.ContainsFunc(a.Screen().Prompt, func(sp Span) bool { return sp.Role != RoleMuted })
+}
+
 func (a *asker) wantGot(t *testing.T, what string, want ...string) {
 	t.Helper()
 	if !slices.Equal(a.got, want) {
@@ -162,18 +176,140 @@ func TestEarlyKeysDoNotAnswer(t *testing.T) {
 	a.wait(200)
 	a.Update(Key{Code: KeyPgUp}) // scrolling does not start the time again
 	a.wait(200)
-	a.Update(Key{Code: 'y', Text: "y", Repeat: true})
+	a.Update(Key{Code: 'y', Text: "y", Repeat: true}) // but this does
+	a.wait(399)
 	if len(a.got) != 0 {
 		t.Fatalf("answered %q too soon", a.got)
 	}
+	a.wait(1)
 	a.Update(y)
 	if !slices.Equal(a.got, []string{"yes"}) {
 		t.Fatalf("got %q", a.got)
 	}
 }
 
-// Keys that are not for the question do not start its time again.
+// A line typed at a question answers nothing, however long that has shown, if it
+// does not begin with an answer's key.
+func TestTypingDoesNotAnswer(t *testing.T) {
+	for _, line := range []string{"try again", "why is that", "only the lamp", "/play"} {
+		a := newAsker(t, 60, 10, nil)
+		a.ask("Delete?", "")
+		a.draw()
+		a.wait(10_000) // another part of the program has the keys
+		a.typedAt(80, line)
+		a.wantGot(t, line)
+		a.wantAsking(t, line, "Delete?")
+		if a.Editor.Value() != "" {
+			t.Errorf("%s: typed %q", line, a.Editor.Value())
+		}
+		a.wait(400)
+		a.typed("y")
+		a.wantGot(t, line+", and y after a pause", "yes")
+	}
+}
+
+// Every key that comes to the question and does nothing starts its time again,
+// also when that was over, and the answers are closed until it is.
+func TestAKeyThatIsNoAnswerStartsTheWaitAgain(t *testing.T) {
+	y := Key{Code: 'y', Text: "y"}
+	files := strings.Repeat("a file\n", 40)
+	for _, c := range []struct {
+		name string
+		body string
+		key  Key
+	}{
+		{"x", "", Key{Code: 'x', Text: "x"}},
+		{"enter", "", Key{Code: KeyEnter}},
+		{"up", "", Key{Code: KeyUp}},
+		{"ctrl+y", "", Key{Code: 'y', Mod: ModCtrl}},
+		{"a paste", "", Key{Text: "y", Paste: true}},
+		{"y repeating", "", Key{Code: 'y', Text: "y", Repeat: true}},
+		{"esc repeating", "", Key{Code: KeyEsc, Repeat: true}},
+		{"ctrl+c repeating", "", Key{Code: 'c', Mod: ModCtrl, Repeat: true}},
+		{"the key of a disabled answer", "", Key{Code: 'a', Text: "a"}},
+		{"y, before its end shows", files, y},
+	} {
+		a := newAsker(t, 40, 8, nil)
+		q := a.question("Delete?", c.body)
+		q.Answers = append(slices.Clone(defaultAnswers), Action{ID: "always", Keys: []string{"a"}, Disabled: "not now"})
+		a.Ask(q)
+		a.ready()
+		if c.body == "" && !a.open() {
+			t.Fatalf("%s: the answers are not open after 400 ms", c.name)
+		}
+		a.wait(5000)
+		a.Update(c.key)
+		a.wantGot(t, c.name)
+		a.Update(Key{Code: KeyEnd, Mod: ModCtrl}) // scrolling is no such key
+		if a.open() {
+			t.Errorf("%s: the answers are still open", c.name)
+		}
+		a.wait(399)
+		if a.open() {
+			t.Errorf("%s: the answers are open after 399 ms", c.name)
+		}
+		a.wait(1)
+		if !a.open() {
+			t.Errorf("%s: the answers are not open after 400 ms more", c.name)
+		}
+		a.Update(y)
+		a.wantGot(t, c.name+", and y 400 ms later", "yes")
+	}
+}
+
+// A console that has had no size, as one that was hidden, has shown nothing yet
+// when it has one again. What was read stays read.
+func TestAskedWhileHidden(t *testing.T) {
+	for name, body := range map[string]string{"short": "", "read to its end": strings.Repeat("a file\n", 40)} {
+		for _, f := range []*Frame{nil, {}} {
+			a := newAsker(t, 40, 8, f)
+			a.ask("Delete?", body)
+			a.ready()
+			a.Update(Key{Code: KeyEnd, Mod: ModCtrl})
+			if !a.open() {
+				t.Fatalf("%s: the answers are not open", name)
+			}
+			a.SetSize(0, 0, nil)
+			a.wait(600_000)
+			a.SetSize(a.w, a.h, f)
+			a.typed("y")
+			a.wantGot(t, name+", before a frame")
+			if a.askWake != nil {
+				t.Errorf("%s: a timer runs before it shows again", name)
+			}
+			if a.open() {
+				t.Errorf("%s: the answers are open in the first frame", name)
+			}
+			if a.askWake == nil {
+				t.Errorf("%s: no timer runs", name)
+			}
+			a.wait(10)
+			a.typed("y")
+			a.wantGot(t, name+", 10 ms after it shows again")
+			a.wait(400)
+			a.typed("y")
+			a.wantGot(t, name+", 400 ms later", "yes")
+		}
+	}
+
+	// A size that only changes is another matter.
+	a := newAsker(t, 40, 8, nil)
+	a.ask("Delete?", "")
+	a.ready()
+	a.SetSize(50, 9, nil)
+	a.typed("y")
+	a.wantGot(t, "resized", "yes")
+}
+
+// Keys that are not for the question do not start its time again, while it runs
+// or when it is over.
 func TestKeysThatAreNotForTheQuestion(t *testing.T) {
+	for _, after := range []int{300, 400} {
+		t.Run(fmt.Sprint(after, " ms"), func(t *testing.T) { testKeysThatAreNotForTheQuestion(t, after) })
+	}
+}
+
+func testKeysThatAreNotForTheQuestion(t *testing.T, after int) {
 	a := newAsker(t, 40, 8, nil)
 	a.Log.Add(KindOutput, "some text")
 	a.ask("Delete?", "")
@@ -188,15 +324,16 @@ func TestKeysThatAreNotForTheQuestion(t *testing.T) {
 		}
 	}
 	a.draw()
-	a.wait(300)
+	a.wait(after)
 	a.Update(Key{Code: 'x', Mod: ModCtrl}) // reserved
 	drag()
 	a.Update(Key{Code: KeyEsc})
 	drag()
 	a.Update(Key{Code: 'c', Mod: ModCtrl})
 	a.Update(Key{Code: KeyDown, Mod: ModShift})
-	a.wait(100)
-	a.typed("y")
+	a.Update(Key{}) // shift by itself, which some terminals report
+	a.wait(400 - after)
+	a.typed("Y")
 	a.wantGot(t, "400 ms after the first frame", "yes")
 }
 
@@ -279,6 +416,7 @@ func TestAskEscBeforeTheEnd(t *testing.T) {
 	a.wait(400)
 	a.typed("yn")
 	a.wantGot(t, "before its end")
+	a.wait(400)
 	a.Update(Key{Code: KeyEsc})
 	a.wantGot(t, "esc", "no")
 }
@@ -333,6 +471,7 @@ func TestDisabledAnswer(t *testing.T) {
 	}
 	a.typed("a")
 	a.wantGot(t, "a")
+	a.wait(400)
 	a.Update(Key{Code: KeyEsc}) // the answer that has it is not offered
 	a.wantGot(t, "esc", "")
 }
@@ -1081,6 +1220,20 @@ func TestAskWakes(t *testing.T) {
 	}
 	if s := m.Screen(); s.Prompt[0].Role != RoleAccent {
 		t.Errorf("the answers are still closed: %v", s.Prompt)
+	}
+	// And again after a key that was no answer.
+	start = time.Now()
+	mType(m, "x")
+	if s := m.Screen(); s.Prompt[0].Role != RoleMuted {
+		t.Errorf("after x the answers are still open: %v", s.Prompt)
+	}
+	select {
+	case <-m.Log.Changed():
+		if d := time.Since(start); d < 350*time.Millisecond {
+			t.Errorf("woken %v after x", d)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("not woken after x")
 	}
 	mType(m, "y") // a nil Done
 	if _, ok := m.Asking(); ok {

@@ -14,16 +14,18 @@ Keep a flag for whether the console is open. While it is, give it every key and 
 ```go
 if g.open {
 	if !g.con.Update(k) && k.String() == "`" {
-		g.open = false
+		g.show(false)
 	}
 	return
 }
 if k.String() == "`" {
-	g.open = true
+	g.show(true)
 	return
 }
 g.play(k)
 ```
+
+`show` sets the flag, and tells the console that its [size](#size) has changed.
 
 `Update` returns false for a key the console has no use for. Do not pass those on to the game while the console is open: the player is typing.
 
@@ -47,7 +49,7 @@ Players expect esc to close the console, but it also closes the menu, drops a se
 
 ```go
 if k.String() == "esc" && !g.con.Busy() {
-	g.open = false
+	g.show(false)
 	return
 }
 ```
@@ -97,13 +99,26 @@ This needs every earlier copy to have been taken, after each `Update` and `Mouse
 
 ## Size
 
-Tell the console how large you draw it whenever that changes:
+Tell the console how large you draw it whenever that changes, and that it has no size while it is hidden:
 
 ```go
-g.con.SetSize(width, height/2, frame) // the same numbers you draw it with
+func (g *player) size() {
+	if g.open {
+		g.con.SetSize(g.width, g.height/2, g.frame) // the same numbers you draw it with
+	} else {
+		g.con.SetSize(0, 0, nil)
+	}
+}
+
+func (g *player) show(open bool) {
+	g.open = open
+	g.size()
+}
 ```
 
 It then scrolls by the rows on screen, so a long line that wraps can be read to its end and a page is a page. Without a size it still works, but the scrolling keys move by whole log lines, and no [question](#questions) can be read to its end. So none can be answered, but for one that was read before the size was taken away.
+
+Taking the size away from a hidden console is for the sake of its questions. One that was open when the console closed would count as shown for all that time, and the first key typed when it opens again could answer it before anyone has looked. Once the console has a size again, the question starts anew: no key answers until it has been on the screen for 400 ms.
 
 The console cannot see how large the terminal is. If you draw more rows than it has, so that it cuts off the console's end, give the console no size for as long as that lasts:
 
@@ -121,12 +136,12 @@ Otherwise a question whose end was cut off counts as read, and takes an answer. 
 
 A command or the program can [ask something]({{< relref "commands#asking-before-doing-it" >}}). The console does most of the work. Three things are left to you:
 
-- **Call `SetSize`.** Without a size the console cannot know whether the end of the question was shown, so no key answers it, and the prompt's row says so.
+- **Call `SetSize`.** Without a size the console cannot know whether the end of the question was shown, so no key answers it, and the prompt's row says so. Call `SetSize(0, 0, nil)` when you hide the console, or a question left open in it can be answered by the first key typed as it [opens again](#size).
 - **Show the console if it is hidden.** A question waits until it is seen:
 
 ```go
 if _, asking := g.con.Asking(); asking {
-	g.open = true
+	g.show(true)
 }
 ```
 

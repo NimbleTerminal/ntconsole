@@ -161,6 +161,73 @@ func TestNoAnswerUntilAllOfItWasDrawn(t *testing.T) {
 	}
 }
 
+// A line typed at a question answers nothing, however long that has shown, if it
+// does not begin with an answer's key.
+func TestTypingDoesNotAnswer(t *testing.T) {
+	askAtSizes(t, func(t *testing.T, a *asker, _ []*Block) {
+		for _, line := range []string{"try again", "why is that", "only the lamp", "/play"} {
+			a.got = nil
+			a.ask("Delete?", "")
+			a.Screen()
+			a.wait(10_000) // another part of the program has the keys
+			for _, r := range line {
+				a.wait(80)
+				typeText(a.Console, string(r))
+				a.Screen()
+			}
+			a.wantGot(t, line)
+			a.wantAsking(t, line, "Delete?")
+			if s := a.Screen(); s.Prompt[0].Role != ntconsole.RoleMuted {
+				t.Errorf("%s: the answers are open: %v", line, s.Prompt)
+			}
+			a.wait(400)
+			press(a.Console, "y")
+			a.wantGot(t, line+", and y after a pause", "yes")
+		}
+	})
+}
+
+// A console that was hidden, and had no size meanwhile, has shown nothing yet
+// when it has one again. What was read stays read, and the view is as it was.
+func TestAskedWhileHidden(t *testing.T) {
+	askAtSizes(t, func(t *testing.T, a *asker, _ []*Block) {
+		steps(a.Console, 60, 0)
+		w, h := a.w, a.h
+		for _, body := range []string{"", files40} {
+			a.got = nil
+			press(a.Console, "pgup", "shift+up")
+			wantFollowing(t, a.Console, false)
+			want := rows(a.Console)
+			gone := a.askLive("Delete?", body)
+			a.ready()
+			if body != "" {
+				press(a.Console, "ctrl+end")
+				a.Screen()
+			}
+			a.SetSize(0, 0, nil)
+			a.Feed.Add(Info{Title: "output meanwhile"})
+			a.wait(600_000)
+			a.SetSize(w, h, nil)
+			press(a.Console, "y")
+			a.wantGot(t, "before a frame")
+			if s := a.Screen(); s.Prompt[0].Role != ntconsole.RoleMuted {
+				t.Errorf("the answers are open in the first frame: %v", s.Prompt)
+			}
+			a.wait(10)
+			press(a.Console, "y")
+			a.wantGot(t, "10 ms after it shows again")
+			gone()
+			if got := rows(a.Console); !slices.Equal(got, want) {
+				t.Errorf("the view is\n%s\nand was\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
+			}
+			a.ask("Delete?", "")
+			a.ready()
+			press(a.Console, "y")
+			a.wantGot(t, "another", "yes")
+		}
+	})
+}
+
 func TestAskWhileBrowsing(t *testing.T) {
 	askAtSizes(t, func(t *testing.T, a *asker, bs []*Block) {
 		press(a.Console, "ctrl+o", "up")

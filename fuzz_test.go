@@ -155,6 +155,9 @@ func (d *feed) key() Key {
 		return Key{Code: rune("bfdy"[d.next()%4]), Mod: ModAlt}
 	case 4:
 		s := d.text()
+		if s == "" {
+			return Key{} // one without a name, such as shift by itself
+		}
 		r, _ := utf8.DecodeRuneInString(s)
 		return Key{Code: r, Text: s}
 	}
@@ -341,7 +344,7 @@ func pressed(k Key, selected func() bool) askcheck.Key {
 	a := askcheck.Key{Paste: k.Paste, Repeat: k.Repeat, Scrolls: scrolls}
 	a.Esc = !k.Paste && k.Mod == 0 && k.Code == KeyEsc
 	a.CtrlC = !k.Paste && !k.Repeat && k.Mod == ModCtrl && k.Code == 'c'
-	a.Elsewhere = (a.Esc || a.CtrlC) && selected()
+	a.Elsewhere = (a.Esc || a.CtrlC) && selected() || k == Key{Repeat: k.Repeat}
 	return a
 }
 
@@ -434,6 +437,9 @@ func (b session) gone() session                  { return append(b, 8, 1) }
 func (b session) wait(ms int) session            { return append(b, 8, 2, byte(ms/4)) }
 func (b session) held(ks keys) session           { return append(append(b, 8, 3), ks...) }
 func (b session) hide() session                  { return append(b, 8, 4) } // or shows again
+func (b session) line(pace int, s string) session {
+	return append(b, keys{8, 5, byte(pace)}.lenText(s)...) // a key each pace ms
+}
 
 // ask asks a question, with a Live if live, and one whose Done asks it again if
 // again. A text or body of more than 23 bytes is cut.
@@ -512,12 +518,24 @@ func FuzzModel(f *testing.F) {
 	long := "a\nb\nc\nd\ne\nf\ng\nh"
 	y, pgdown, end := keys{}.typed("y"), keys{}.code(KeyPgDown), keys{0, byte(KeyEnter - KeyEnd), 4} // ctrl+end
 	esc := keys{}.code(KeyEsc)
-	asked := session{1}.size(20, 6, false).ask("Delete?", long, false)
+	asked := slices.Clip(session{1}.size(20, 6, false).ask("Delete?", long, false)) // each seed gets its own copy
 	f.Add([]byte(asked.key(y).wait(500).key(y).key(pgdown).wait(500).key(y).key(end).key(y)))
 	f.Add([]byte(asked.key(y).wait(500).key(keys{}.code(KeyEnter)).held(y).key(keys{}.paste("y")).key(end).held(esc).key(y)))
 	f.Add([]byte(asked.key(esc).wait(500).key(esc).askTwice("Again?", "").wait(500).key(keys{}.typed("n")).key(y).wait(500).key(y)))
 	// A key 300 ms in starts the 400 ms again.
 	f.Add([]byte(session{1}.size(30, 8, false).ask("Delete?", "", false).wait(300).key(keys{}.typed("x")).wait(300).key(y).wait(500).key(y)))
+	// Lines of text, typed long after the question was first drawn.
+	for _, line := range []string{"try again", "why is that", "only the lamp", "/play"} {
+		f.Add([]byte(session{1}.size(30, 8, false).ask("Delete?", "", false).wait(1000).line(80, line).wait(500).key(y)))
+	}
+	// Other keys after the wait: a paste, one held, and one before its end shows.
+	f.Add([]byte(asked.wait(500).key(keys{}.paste("y")).key(end).key(y).wait(500).held(y).key(y).wait(500).key(y)))
+	f.Add([]byte(asked.wait(500).key(y).key(end).key(y).wait(500).key(y)))
+	// Shift by itself, and a capital after it.
+	f.Add([]byte(session{1}.size(30, 8, false).ask("Delete?", "", false).wait(500).key(keys{}.typed("")).key(keys{}.typed("Y"))))
+	// Without a size for a while, as when the console is hidden.
+	f.Add([]byte(session{1}.size(30, 8, false).ask("Delete?", "", false).wait(1000).hide().size(0, 0, false).wait(1000).size(30, 8, false).hide().
+		wait(12).key(y).wait(500).key(y)))
 	// Turned down, gone by its Live, and one waiting behind it.
 	f.Add([]byte(session{1}.size(30, 8, true).ask("One?", "", true).ask("Two?", "", true).wait(500).key(keys{}.ctrl('c')).
 		wait(500).gone().key(y).wait(500).key(y).ask("Three?", "", true).gone().key(y)))
@@ -555,6 +573,11 @@ func FuzzModel(f *testing.F) {
 		press := func(k Key) {
 			book.Press(pressed(k, m.HasSelection), func() { m.Update(k) })
 		}
+		resize := func() {
+			m.SetSize(w, h, frame)
+			iw, ih := frame.Inner(w, h)
+			book.Size(iw > 0 && ih > 0)
+		}
 		s := checkModel(t, m, book, w, h, frame, sized)
 		for range 200 {
 			if len(d.b) == 0 {
@@ -576,14 +599,14 @@ func FuzzModel(f *testing.F) {
 					frame = &Frame{Title: "console", Dim: b%4 == 3}
 				}
 				sized = true
-				m.SetSize(w, h, frame)
+				resize()
 			case 6:
 				m.Run(d.text())
 			case 7:
 				m.TakeCopy()
 				m.DragPastEdge()
 			case 8:
-				switch d.next() % 5 {
+				switch d.next() % 6 {
 				case 0:
 					text, body, flags := d.text(), d.text(), d.next()
 					book.Ask(text, body, flags&1 != 0, flags&2 != 0)
@@ -597,6 +620,15 @@ func FuzzModel(f *testing.F) {
 					press(k)
 				case 4:
 					hidden = !hidden
+				case 5: // a line of text, a key at a time
+					pace := time.Duration(d.next()) * time.Millisecond
+					for _, r := range d.text() {
+						now = now.Add(pace)
+						press(Key{Code: r, Text: string(r)})
+						if !hidden {
+							s = checkModel(t, m, book, w, h, frame, sized)
+						}
+					}
 				}
 			}
 			if !hidden {

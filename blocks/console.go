@@ -92,7 +92,9 @@ func New(opts ntconsole.Options) (*Console, error) {
 // SetSize tells the Console the size it is drawn at: the cells and the frame
 // (nil for none) that are passed to the renderer. It is required, before the
 // first frame and whenever they change. A frame drawn at another width than
-// the last one given has uneven rows, but none too wide.
+// the last one given has uneven rows, but none too wide. As with
+// [ntconsole.Model.SetSize], call it with a zero size when the console is hidden,
+// so that a question has to show anew before a key can answer it.
 func (c *Console) SetSize(w, h int, f *ntconsole.Frame) {
 	c.Model.SetSize(w, h, f) // it has to know what fits of a question
 	w, h = f.Inner(w, h)

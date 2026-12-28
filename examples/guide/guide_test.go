@@ -277,7 +277,7 @@ func TestAsk(t *testing.T) {
 
 func (g *player) showQuestion() {
 	if _, asking := g.con.Asking(); asking {
-		g.open = true
+		g.show(true)
 	}
 }
 
@@ -366,6 +366,9 @@ type player struct {
 	con    *ntconsole.Model
 	open   bool
 	played string
+
+	width, height int // of the screen, whose top half has the console
+	frame         *ntconsole.Frame
 }
 
 func (g *player) play(k ntconsole.Key) { g.played += k.String() }
@@ -373,12 +376,12 @@ func (g *player) play(k ntconsole.Key) { g.played += k.String() }
 func (g *player) key(k ntconsole.Key) {
 	if g.open {
 		if !g.con.Update(k) && k.String() == "`" {
-			g.open = false
+			g.show(false)
 		}
 		return
 	}
 	if k.String() == "`" {
-		g.open = true
+		g.show(true)
 		return
 	}
 	g.play(k)
@@ -386,14 +389,23 @@ func (g *player) key(k ntconsole.Key) {
 
 func (g *player) esc(k ntconsole.Key) {
 	if k.String() == "esc" && !g.con.Busy() {
-		g.open = false
+		g.show(false)
 		return
 	}
 	g.con.Update(k)
 }
 
-func (g *player) size(width, height int, frame *ntconsole.Frame) {
-	g.con.SetSize(width, height/2, frame) // the same numbers you draw it with
+func (g *player) size() {
+	if g.open {
+		g.con.SetSize(g.width, g.height/2, g.frame) // the same numbers you draw it with
+	} else {
+		g.con.SetSize(0, 0, nil)
+	}
+}
+
+func (g *player) show(open bool) {
+	g.open = open
+	g.size()
 }
 
 // fit is size for a program that draws the console from row top on, in rows
@@ -426,6 +438,40 @@ func TestQuestionReadBefore(t *testing.T) {
 		if want := map[bool]string{false: "none", true: "yes"}[read]; answer != want {
 			t.Errorf("read before: %v, and the answer to y is %q, want %q", read, answer, want)
 		}
+	}
+}
+
+// A question left open in a console that is closed is not answered by the first
+// key typed as it opens, or by any other in a line.
+func TestQuestionInAHiddenConsole(t *testing.T) {
+	now := time.Unix(0, 0)
+	con, err := ntconsole.New(ntconsole.Options{
+		Prompt:   "> ",
+		Reserved: ntconsole.Actions{{ID: "console", Keys: []string{"`"}}},
+		Now:      func() time.Time { return now },
+	})
+	must(t, err)
+	g := &player{con: con, width: 40, height: 16}
+	answer := "none"
+	con.Ask(ntconsole.Question{Text: "Sure?", Done: func(a string) error { answer = a; return nil }})
+	g.showQuestion()
+	press := func(after time.Duration, s string) {
+		for _, r := range s {
+			now = now.Add(after)
+			g.key(ntconsole.Key{Code: r, Text: string(r)})
+			if g.open {
+				ntconsole.Layout(con.Screen(), g.width, g.height/2)
+			}
+		}
+	}
+	ntconsole.Layout(con.Screen(), g.width, g.height/2)
+	press(time.Second, "`wasd")
+	now = now.Add(10 * time.Minute)
+	if press(80*time.Millisecond, "`yes"); g.played != "wasd" || answer != "none" {
+		t.Errorf("played %q, and the answer is %q", g.played, answer)
+	}
+	if press(time.Second, "y"); answer != "yes" {
+		t.Errorf("after a pause the answer to y is %q", answer)
 	}
 }
 
@@ -498,8 +544,8 @@ func TestHosting(t *testing.T) {
 
 	frame := &ntconsole.Frame{Title: "console"}
 	const x, y, w, h = 3, 2, 40, 10
-	g.open = true
-	g.size(w, 2*h, frame)
+	g.width, g.height, g.frame = w, 2*h, frame
+	g.show(true)
 	con.Log.Add(ntconsole.KindOutput, "see maps/hall-2.txt for it")
 	at := strings.Index("see maps/hall-2.txt", "maps") + 1 + x // past the frame
 	row := y + h - 3                                           // above the prompt and the frame
