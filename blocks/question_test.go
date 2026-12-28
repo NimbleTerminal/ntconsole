@@ -602,13 +602,19 @@ func TestMarkerOverAQuestionOfAsManyLines(t *testing.T) {
 	}
 }
 
-// At the end of its 400 ms the program is woken, to draw the answers as open.
+// The program is woken to draw the question, and at the end of its 400 ms to draw
+// the answers as open.
 func TestAskWakes(t *testing.T) {
 	c := newConOf(t, 40, 8, ntconsole.Options{})
+	select {
+	case <-c.Log.Changed(): // what came before
+	default:
+	}
 	c.Ask(ntconsole.Question{Text: "Delete?"})
 	select {
-	case <-c.Log.Changed(): // what came before the question shows
+	case <-c.Log.Changed():
 	default:
+		t.Error("asking does not wake the program")
 	}
 	start := time.Now()
 	c.Screen()

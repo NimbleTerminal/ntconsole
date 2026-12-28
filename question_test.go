@@ -1313,6 +1313,35 @@ func TestAskFromDone(t *testing.T) {
 	a.wantGot(t, "the second", "yes")
 }
 
+// Asking wakes a program that draws when the log changes, or its user would not
+// see the question.
+func TestAskWakesTheProgram(t *testing.T) {
+	a := newAsker(t, 40, 8, nil)
+	woken := func() bool {
+		select {
+		case <-a.Log.Changed():
+			return true
+		default:
+			return false
+		}
+	}
+	woken()
+	for _, what := range []string{"a question", "one more behind it"} {
+		if a.ask("Delete?", ""); !woken() {
+			t.Errorf("%s does not wake the program", what)
+		}
+		if woken() {
+			t.Errorf("%s wakes the program twice", what)
+		}
+	}
+	for range 3 {
+		a.ask("Delete?", "") // nobody takes the signal, and it does not wait for that
+	}
+	if len(a.logged()) != 0 {
+		t.Errorf("logged %q", a.logged())
+	}
+}
+
 func TestAskWakes(t *testing.T) {
 	m, err := New(Options{Prompt: "> "})
 	if err != nil {

@@ -155,7 +155,7 @@ return status.Update(busy, asking)
 
 Do not call `Screen` or `PromptScreen` while the console is hidden, because a question they return counts as shown. To learn how many rows are taken above the prompt, call `con.Popup()`, which does not count.
 
-The console signals `Changed` when the time before a question can be answered is over, so a program that [draws when the log changes]({{< relref "output" >}}) needs nothing more. If `Live` turns false for a reason other than a key, call `con.Log.Wake()`.
+The console signals `Changed` when it is asked something, and again when the time before the question can be answered is over, so a program that [draws when the log changes]({{< relref "output" >}}) needs nothing more. If `Live` turns false for a reason other than a key, call `con.Log.Wake()`.
 
 To test what you ask without waiting, set `Options.Now` to a clock of your own.
 

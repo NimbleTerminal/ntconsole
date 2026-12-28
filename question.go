@@ -307,7 +307,8 @@ func (q *asked) answer(k Key) (Action, bool) {
 // Ask asks q, after any questions already waiting. The question shows above the
 // prompt, with its answers in the prompt's place, and takes the keys until it is
 // answered or dismissed; Ask itself returns at once. The line being typed comes
-// back after it.
+// back after it. Asking wakes a program that draws on [Log.Changed], as output
+// does.
 //
 // A key answers only once the last row of the question has been drawn, so the
 // Model has to know its size: see [Model.SetSize]. And 400 ms must have passed
@@ -318,7 +319,10 @@ func (q *asked) answer(k Key) (Action, bool) {
 // start the 400 ms again. Esc does not wait for the last row: after the 400 ms it
 // gives the answer that has esc, or else dismisses the question. Ctrl+c dismisses
 // it at any time. Ask belongs to the UI goroutine, as Update does.
-func (m *Model) Ask(q Question) { m.questions = append(m.questions, newAsked(q)) }
+func (m *Model) Ask(q Question) {
+	m.questions = append(m.questions, newAsked(q))
+	m.Log.Wake()
+}
 
 // Asking returns the text of the question showing, if there is one. A program
 // can use it to open a hidden console, or to report that it waits for someone.
