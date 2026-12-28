@@ -42,7 +42,7 @@ func Append(dst []Cell, text string, off int, role uint8) []Cell {
 			g, w = " ", 1
 		case unicode.IsControl(r): // \r\n too, which is one grapheme
 			continue
-		case r == utf8.RuneError:
+		case r == utf8.RuneError && !utf8.ValidString(g): // not U+FFFD itself, which may have marks
 			g, w = "\uFFFD", 1
 		}
 		dst = append(dst, Cell{G: g, W: w, Role: role, Off: at, N: n})

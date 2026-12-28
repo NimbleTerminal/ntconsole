@@ -258,14 +258,21 @@ func wrapLines(lines []Line, w int) *wrapped {
 // with words that nobody has then seen. So a cell is given the larger count, and
 // a grapheme that is wider than a row is split into its parts, which can go on
 // rows of their own. Its text is all there, though such a terminal, and one that
-// counts by graphemes, may draw the parts apart. cs may be changed.
+// counts by graphemes, may draw the parts apart. One that counts no cells by
+// graphemes, and would not be drawn, keeps the characters that show. cs may be
+// changed.
 func fitCells(cs []cell, most int) []cell {
 	var out []cell
 	done := 0 // the cells of cs that are in out
 	for i, c := range cs {
-		// A single byte has one count, and a cell of no width is not drawn.
-		if len(c.G) == 1 || c.W == 0 {
-			continue
+		if len(c.G) == 1 {
+			continue // a single byte has one count
+		}
+		if c.W == 0 {
+			// Left in a question only when it shows even by itself, as
+			// U+1171E does.
+			c.G = visible(c.G)
+			cs[i].G = c.G
 		}
 		switch wc := ansi.StringWidthWc(c.G); {
 		case wc <= c.W:

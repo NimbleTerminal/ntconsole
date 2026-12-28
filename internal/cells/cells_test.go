@@ -39,6 +39,20 @@ func TestWrapMarked(t *testing.T) {
 	}
 }
 
+// A byte that is not UTF-8 becomes U+FFFD, and U+FFFD itself keeps what is
+// joined to it.
+func TestAppendOfRuneError(t *testing.T) {
+	for in, want := range map[string]string{
+		"\xffa":        "\ufffda",
+		"\ufffd\u093e": "\ufffd\u093e",
+		"\xff\u093e":   "\ufffd\u093e",
+	} {
+		if got := text(Append(nil, in, 0, 0)); got != want {
+			t.Errorf("%+q is drawn %+q, want %+q", in, got, want)
+		}
+	}
+}
+
 func TestWrapHanging(t *testing.T) {
 	for _, c := range []struct {
 		text    string

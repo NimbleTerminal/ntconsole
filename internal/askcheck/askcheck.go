@@ -13,6 +13,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode"
+	"unicode/utf8"
 
 	"github.com/charmbracelet/x/ansi"
 )
@@ -55,6 +57,7 @@ type Book struct {
 }
 
 type question struct {
+	text, body           string // as asked
 	tag                  string // the last line of its body, which no other has
 	live, done, gone     bool
 	drawn, ended, waited bool      // a row, the last row, and settle without a key
@@ -75,6 +78,7 @@ func (b *Book) Ask(text, body string, live, again bool) {
 	if body != "" {
 		full = body + "\n" + q.tag
 	}
+	q.text, q.body = text, full
 	var alive func() bool
 	if live {
 		alive = func() bool { return !q.gone }
@@ -214,6 +218,23 @@ func (b *Book) Frame(lines []string, w, h int, layout Layout) {
 	if w >= minMarked && !body {
 		b.t.Fatalf("no row of the body of %s is marked, in %d cells: %q", q.tag, w, all)
 	}
+	// Every character of it that shows is in them.
+	if want, ok := shows(q.text + "\n" + q.body); ok {
+		var rows strings.Builder
+		for i, r := range all {
+			if i > 0 && w >= minMarked {
+				if rest, marked := strings.CutPrefix(r, "│ "); marked {
+					r = rest
+				} else {
+					r = strings.TrimPrefix(r, "  ")
+				}
+			}
+			rows.WriteString(r)
+		}
+		if got, _ := shows(rows.String()); got != want {
+			b.t.Fatalf("%s holds %+q, and its rows, in %d cells, %+q", q.tag, want, w, got)
+		}
+	}
 	// The rows above the prompt are some page of those.
 	n := min(len(above), len(all))
 	page, top := above[len(above)-n:], 0
@@ -231,4 +252,23 @@ func (b *Book) Frame(lines []string, w, h int, layout Layout) {
 	if slices.Equal(page, all[len(all)-n:]) {
 		q.ended = true
 	}
+}
+
+// shows returns the characters of s that wcwidth gives a cell, but for spaces
+// and for those that the design removes from a question. It does not say which
+// those are where s may hold a control sequence: then ok is false.
+func shows(s string) (string, bool) {
+	var b strings.Builder
+	for i, r := range s {
+		switch {
+		case r == 0x1b, r >= 0x80 && r <= 0x9f, r == utf8.RuneError && s[i] >= 0x80 && s[i] <= 0x9f:
+			return "", false
+		case r == ' ', unicode.IsControl(r),
+			r == 0x061C, r == 0x200E, r == 0x200F, r >= 0x202A && r <= 0x202E, r >= 0x2066 && r <= 0x2069, // text direction
+			r >= 0xE0000 && r <= 0xE007F: // tags
+		case ansi.StringWidthWc(string(r)) > 0:
+			b.WriteRune(r) // U+FFFD for a bad byte, as it is drawn
+		}
+	}
+	return b.String(), true
 }

@@ -531,6 +531,15 @@ func FuzzModel(f *testing.F) {
 	for _, s := range hostile {
 		f.Add([]byte(session{1}.size(9, 5, false).ask(s, s, false).wait(500).key(y).key(end).key(y)))
 	}
+	// Characters that count no cells by graphemes, alone or with others.
+	for _, s := range [][2]string{
+		{"\u0600D\u0600e\u0600l", "\u0600\u0661 \u0600\u0662 files"},
+		{"\u200d\u093e", "\ufe0f\u093e \u0301\u093e"},
+		{"\ufffd\u093e", "\U0001171e"},
+		{"👨\u200d👩\u200d👧", "क्षक्ष"},
+	} {
+		f.Add([]byte(session{1}.size(30, 12, false).ask(s[0], s[1], false).wait(500).key(y)))
+	}
 	// Characters that are wider by wcwidth than by graphemes.
 	f.Add([]byte(session{1}.size(9, 12, false).ask("क्षक्ष", strings.Repeat("a\U0001F3FB", 4), false).wait(500).key(y)))
 	f.Fuzz(func(t *testing.T, data []byte) {

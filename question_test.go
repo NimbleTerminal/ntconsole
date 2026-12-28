@@ -1321,9 +1321,55 @@ func TestQuestionFitsByBothCounts(t *testing.T) {
 	}
 }
 
+// A grapheme that counts no cells is not drawn, though it may hold characters
+// that show: those are kept.
+func TestAskDrawsEveryVisibleCharacter(t *testing.T) {
+	const arabicSign = "\u0600" // which is one grapheme with the character after it
+	signed := func(s string) string {
+		var b strings.Builder
+		for _, r := range s {
+			b.WriteString(arabicSign + string(r))
+		}
+		return b.String()
+	}
+	for _, c := range []struct{ in, want string }{
+		{"Keep " + signed("Delete") + " everything? " + signed("\u0661\u0662\u0663") + " files", "Keep Delete everything? \u0661\u0662\u0663 files"},
+		{signed("Delete all of it?"), "Delete all of it?"},
+		{"\u200d\u093e stray", "\u093e stray"},
+		{"\ufe0f\u093e stray", "\u093e stray"},
+		{"\u0301\u093e stray", "\u093e stray"},
+		{"a\u200b\u0301\u093eb", "a\u093eb"},
+		// Drawn as one character, U+FFFD keeps what is joined to it.
+		{"\ufffd\u093e?", "\ufffd\u093e?"},
+		{"\xff\u093e?", "\ufffd\u093e?"},
+		// One that counts no cells even by itself.
+		{"\U0001171e?", "\U0001171e?"},
+		// Nothing to keep.
+		{"a\u200bb\u200b", "ab"},
+	} {
+		a := newAsker(t, 60, 8, nil)
+		a.ask(c.in, c.in)
+		var lines []string
+		for _, l := range a.Screen().Question {
+			lines = append(lines, l.Text())
+		}
+		if want := []string{c.want, c.want}; !slices.Equal(lines, want) {
+			t.Errorf("%+q: the lines are %+q, want %+q", c.in, lines, want)
+		}
+		drawn := strings.TrimRight(c.want, " ")
+		got := a.draw()[5:7]
+		for i := range got {
+			got[i] = strings.TrimRight(got[i], " ")
+		}
+		if want := []string{drawn, "│ " + drawn}; !slices.Equal(got, want) {
+			t.Errorf("%+q is drawn as %+q, want %+q", c.in, got, want)
+		}
+	}
+}
+
 // A frame of 120 cells by 40 with a question that carries a file of 64 KB, in
-// lines and all on one, and one that scrolls. It is not in bench_test.go because task bench compiles
-// that against older commits, which have no questions.
+// lines and all on one, and one that scrolls. It is not in bench_test.go because
+// task bench compiles that against older commits, which have no questions.
 func BenchmarkQuestion(b *testing.B) {
 	const words = "the gate to the north is open, and the one to the south is not; "
 	for _, bc := range []struct{ name, body string }{

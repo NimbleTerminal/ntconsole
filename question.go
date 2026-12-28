@@ -9,6 +9,8 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/charmbracelet/x/ansi"
+
 	"nimbleterminal.dev/ntconsole/internal/cells"
 )
 
@@ -30,7 +32,9 @@ const askSettle = 400 * time.Millisecond
 // from U+0080 to U+009F written as UTF-8, only that character goes. Other control
 // characters, text-direction characters and the invisible tag characters
 // (U+E0000 to U+E007F) are removed too, and other characters without a width,
-// such as U+200B, are not drawn. None of that leaves a sign, so a program that
+// such as U+200B, are not shown. Some join with what follows them into one that
+// counts no cells, as U+0600 does: of those, the characters that have a width by
+// wcwidth are shown. None of that leaves a sign, so a program that
 // asks about text from elsewhere, and must show all of it, escapes it first, as
 // fmt's %+q does. %q is not enough: it leaves variation selectors and a few other
 // invisible characters as they are.
@@ -86,11 +90,11 @@ type asked struct {
 }
 
 func newAsked(q Question) *asked {
-	a := &asked{lines: []string{cleanLine(q.Text)}, done: q.Done, live: q.Live}
+	a := &asked{lines: []string{questionLine(q.Text)}, done: q.Done, live: q.Live}
 	if q.Body != "" {
 		body := strings.ReplaceAll(strings.ReplaceAll(q.Body, "\r\n", "\n"), "\r", "\n")
 		for _, l := range strings.Split(strings.TrimSuffix(body, "\n"), "\n") {
-			a.lines = append(a.lines, cleanLine(l))
+			a.lines = append(a.lines, questionLine(l))
 		}
 	}
 	answers := q.Answers
@@ -112,6 +116,47 @@ func newAsked(q Question) *asked {
 
 // cleanLine is s as one line, without what could disguise it.
 func cleanLine(s string) string { return cleanText(cells.OneLine(dropSequences(s))) }
+
+// questionLine is a line of a question's Text or Body as it is shown: cleaned,
+// and with no grapheme that counts no cells, since such a one is not drawn,
+// whatever it holds. U+0600 and the letter after it are one. Of each, the
+// characters that show are kept: see visible.
+func questionLine(s string) string {
+	s = cleanLine(s)
+	if isASCII(s) {
+		return s
+	}
+	var b strings.Builder
+	b.Grow(len(s))
+	for s != "" {
+		g, w := cells.FirstGrapheme(s)
+		s = s[len(g):]
+		if w == 0 {
+			g = visible(g)
+		}
+		b.WriteString(g)
+	}
+	return b.String()
+}
+
+func isASCII(s string) bool {
+	for i := range len(s) {
+		if s[i] >= utf8.RuneSelf {
+			return false
+		}
+	}
+	return true
+}
+
+// visible is the characters of s that wcwidth gives a cell.
+func visible(s string) string {
+	return strings.Map(func(r rune) rune {
+		if ansi.StringWidthWc(string(r)) == 0 {
+			return -1
+		}
+		return r
+	}, s)
+}
 
 // dropSequences takes the control sequences out of s. Of one that is not ended
 // it takes only the introducer: a terminal, and [cells.Sanitize], would hide all

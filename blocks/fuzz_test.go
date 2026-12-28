@@ -466,6 +466,15 @@ func FuzzConsole(f *testing.F) {
 	f.Add([]byte(session{}.size(20, 6).run("/use a").keys("ctrl+r", "a").ask("Delete?", "", true).hide().gone().keys("alt+up", "x").hide()))
 	// Gone by its Live, with no frame before the key.
 	f.Add([]byte(session{}.size(30, 8).ask("One?", "", true).wait(500).hide().gone().keys("y")))
+	// Characters that count no cells by graphemes, alone or with others.
+	for _, s := range [][2]string{
+		{"\u0600D\u0600e\u0600l", "\u0600\u0661 \u0600\u0662 files"},
+		{"\u200d\u093e", "\ufe0f\u093e \u0301\u093e"},
+		{"\ufffd\u093e", "\U0001171e"},
+		{"👨\u200d👩\u200d👧", "क्षक्ष"},
+	} {
+		f.Add([]byte(session{}.size(30, 12).ask(s[0], s[1], false).wait(500).keys("y")))
+	}
 	// Asked in one column, where nothing counts as shown, and then widened.
 	f.Add([]byte(session{}.size(1, 12).ask("Delete?", "", false).wait(500).keys("esc", "y").size(20, 6).keys("y").wait(500).keys("y")))
 	for _, s := range hostile {
