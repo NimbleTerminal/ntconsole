@@ -80,6 +80,8 @@ func fallback(r rune) rune {
 		return '-'
 	case '×':
 		return 'x'
+	case '│':
+		return '|'
 	case '→', '⇢':
 		return '>'
 	case '←':

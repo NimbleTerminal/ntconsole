@@ -14,13 +14,16 @@ Added:
   are taken above the prompt, and `Options.Now` is a clock for tests.
   Only the first row of a question starts at the left edge: the rows its text
   wraps onto are set in by two spaces and those of its body begin with `│ `, so
-  that no words in it can pass for a question.
+  that no words in it can pass for a question. A question's rows also fit a
+  terminal that counts cells by wcwidth, so that none is cut off its edge.
 - `Key.Repeat` is set while a held key repeats, so that it doesn't answer a
   question. `teaconsole.KeyFrom` sets it from Bubble Tea's `IsRepeat`, which
   only some terminals report.
 - `Screen.Question` holds the lines of a question. `Layout` draws them above the
   prompt, in place of the list; a renderer that doesn't use `Layout` has to,
   and has to mark their rows too.
+- `tinyconsole` draws `|` for `│`, which marks a question's rows, in a font
+  that lacks it.
 - A `blocks.Console` asks questions too. One that shows ends browsing, takes
   its rows from the blocks, and has the keys but for ctrl+t, a selection's and,
   if it fits, those for scrolling.

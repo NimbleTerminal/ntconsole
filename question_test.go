@@ -10,6 +10,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/charmbracelet/x/ansi"
 )
 
 // asker is a Model with a clock the test moves. got is what Done was given.
@@ -1254,6 +1256,71 @@ func TestNothingInAQuestionLooksLikeOne(t *testing.T) {
 	}
 }
 
+// bothWidths is the width of s counted by graphemes and by wcwidth. A terminal
+// may count either way.
+func bothWidths(s string) (graphemes, wc int) {
+	for rest := s; rest != ""; {
+		g, _ := ansi.FirstGraphemeCluster(rest, ansi.GraphemeWidth)
+		graphemes += ansi.StringWidth(g)
+		rest = rest[len(g):]
+	}
+	return graphemes, ansi.StringWidthWc(s)
+}
+
+// Every row fits by both counts, or a terminal that counts the other way would
+// cut words off a question that can be answered.
+func TestQuestionFitsByBothCounts(t *testing.T) {
+	const words = "Delete everything?"
+	family := "👨\u200d👩\u200d👧\u200d👦"
+	noSpaces := func(s string) string { return strings.ReplaceAll(s, " ", "") }
+	for name, line := range map[string]string{
+		"joined emoji":            strings.Repeat(family, 13) + words,
+		"skin tones":              strings.Repeat("a\U0001F3FB", 26) + words,
+		"conjuncts":               strings.Repeat("क्ष", 60) + " " + words,
+		"spacing vowels":          strings.Repeat("का", 60) + " " + words,
+		"one very wide character": "a" + strings.Repeat("\u093e", 200) + " " + words,
+	} {
+		for _, q := range [][2]string{{line, ""}, {"Read it?", line}} {
+			for _, w := range []int{8, 20, 40, 80} {
+				rows := questionDrawn(t, w, q[0], q[1])
+				var got strings.Builder
+				for i, l := range rows {
+					if g, wc := bothWidths(l.Text()); g > w || wc > w {
+						t.Fatalf("%s at width %d: row %d is %d cells wide by graphemes and %d by wcwidth: %q", name, w, i, g, wc, l.Text())
+					}
+					text := l.Text()
+					if cont, body := rowMarks(l); cont {
+						text = text[2:]
+					} else if body {
+						text = strings.TrimPrefix(text, bodyMarkSpan.Text)
+					}
+					got.WriteString(noSpaces(text))
+				}
+				if want := noSpaces(q[0] + q[1]); got.String() != want {
+					t.Fatalf("%s at width %d: the rows hold %q, want %q", name, w, got.String(), want)
+				}
+
+				// In a low console it is answered only once its last row has shown.
+				a := newAsker(t, w, 4, nil)
+				a.ask(q[0], q[1])
+				last := rows[len(rows)-1].Text()
+				for i := 0; len(a.got) == 0; i++ {
+					if i > len(rows) {
+						t.Fatalf("%s at width %d: it can never be answered", name, w)
+					}
+					seen := slices.Contains(a.draw(), last)
+					a.wait(400)
+					a.typed("y")
+					if answered := len(a.got) > 0; answered != seen {
+						t.Fatalf("%s at width %d, page %d: answered %v, its last row drawn %v", name, w, i, answered, seen)
+					}
+					mPress(a.Model, KeyPgDown, 0)
+				}
+			}
+		}
+	}
+}
+
 // A frame of 120 cells by 40 with a question that carries a file of 64 KB, in
 // lines and all on one, and one that scrolls. It is not in bench_test.go because task bench compiles
 // that against older commits, which have no questions.
@@ -1278,6 +1345,23 @@ func BenchmarkQuestion(b *testing.B) {
 			m.Update(Key{Code: 'c', Mod: ModCtrl})
 		})
 	}
+
+	// The first frame of a body of 2000 lines, which wraps it.
+	b.Run("first", func(b *testing.B) {
+		m, err := New(Options{Prompt: "> "})
+		if err != nil {
+			b.Fatal(err)
+		}
+		frame := &Frame{Title: "console"}
+		m.SetSize(120, 40, frame)
+		m.Ask(Question{Text: "Write this file?", Body: strings.Repeat(words+"\n", 2000)})
+		b.ReportAllocs()
+		for b.Loop() {
+			m.questions[0].kept = nil
+			LayoutFramed(m.Screen(), 120, 40, frame)
+		}
+		m.Update(Key{Code: 'c', Mod: ModCtrl})
+	})
 
 	// A body of 2000 lines, a page down or up before each frame.
 	b.Run("scrolled", func(b *testing.B) {

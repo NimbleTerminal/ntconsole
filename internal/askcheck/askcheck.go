@@ -13,6 +13,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/charmbracelet/x/ansi"
 )
 
 // settle is how long a question shows, with no key pressed, before a key can
@@ -186,6 +188,18 @@ func (b *Book) Frame(lines []string, w, h int, layout Layout) {
 	}
 	if !strings.HasSuffix(strings.Join(all, ""), q.tag) {
 		b.t.Fatalf("%s is laid out as %q, which does not end with its last line", q.tag, all)
+	}
+	// Each fits, however a terminal counts its cells.
+	for i, r := range all {
+		graphemes := 0
+		for rest := r; rest != ""; {
+			g, _ := ansi.FirstGraphemeCluster(rest, ansi.GraphemeWidth)
+			graphemes += ansi.StringWidth(g)
+			rest = rest[len(g):]
+		}
+		if wc := ansi.StringWidthWc(r); graphemes > w || wc > w {
+			b.t.Fatalf("row %d of %s is %d cells wide by graphemes and %d by wcwidth, of %d: %q", i, q.tag, graphemes, wc, w, r)
+		}
 	}
 	// Only the first of them starts at the left edge: then come those of the
 	// text, set in, and those of the body, marked.

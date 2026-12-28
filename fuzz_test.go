@@ -531,6 +531,8 @@ func FuzzModel(f *testing.F) {
 	for _, s := range hostile {
 		f.Add([]byte(session{1}.size(9, 5, false).ask(s, s, false).wait(500).key(y).key(end).key(y)))
 	}
+	// Characters that are wider by wcwidth than by graphemes.
+	f.Add([]byte(session{1}.size(9, 12, false).ask("क्षक्ष", strings.Repeat("a\U0001F3FB", 4), false).wait(500).key(y)))
 	f.Fuzz(func(t *testing.T, data []byte) {
 		d := &feed{data}
 		now := time.Unix(0, 0)

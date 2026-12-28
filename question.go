@@ -20,8 +20,9 @@ const askSettle = 400 * time.Millisecond
 //
 // Of the rows a question takes, only the first of Text starts at the left edge:
 // a row Text wraps onto starts with two spaces, and every row of Body with "│ ",
-// so that no words in either can pass for a question of their own. A console
-// narrower than 8 cells has no room for these marks.
+// so that no words in either can pass for a question of their own. A console with
+// fewer than 8 cells across, inside a frame if it has one, has no room for these
+// marks.
 //
 // What is shown is plain text. A control sequence that is ended is removed with
 // all that is in it. One that is not ended on its line loses only its start, so

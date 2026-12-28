@@ -479,7 +479,8 @@ func (m *Model) acceptSearch() {
 // the left edge. Layout starts a continued row of the first line with two
 // spaces, and every row of the other lines, empty ones too, with "│ " in
 // RoleMuted. It wraps each row to the width the mark leaves, and marks none
-// where a row has fewer than 8 cells.
+// where a row has fewer than 8 cells. It also wraps them so that they fit
+// whether a terminal counts cells by graphemes or by wcwidth.
 //
 // Cursor is a byte offset into Prompt.Text().
 // The mouse selection's part of the log lines is in RoleSelection.

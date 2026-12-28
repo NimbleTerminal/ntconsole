@@ -83,6 +83,8 @@ The two renderers above are built on it, and so is the mouse, so a click lands o
 
 A screen's `Question` holds the lines of a question being asked. `Layout` wraps them and draws them above the prompt, in place of the list and its title. `Layout` also marks the rows, so that words in a question cannot be laid out to look like the start of one: only the first row of the first line starts at the left edge. A row that line wraps onto starts with two spaces, and every row of the other lines, empty ones too, with `│ ` in `RoleMuted`. The marks take two cells from the width a row is wrapped to, and a row of fewer than 8 cells has none.
 
+Terminals don't agree on how wide some characters are: one that counts by wcwidth gives a joined emoji or a vowel sign more cells than one that counts by graphemes. `Layout` wraps a question's rows so that they fit either way, and no words are cut off the edge of one.
+
 A renderer that doesn't use `Layout` has to draw the lines itself, and mark their rows the same way.
 
 To draw something of your own above the prompt in place of the log, take `con.PromptScreen()`, which has the prompt and the open menu or question, and set its `Log`.

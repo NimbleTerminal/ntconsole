@@ -118,11 +118,11 @@ type ascii struct{ tinybubbles.Font }
 func (ascii) HasGlyph(r rune) bool { return r < 0x7F }
 
 func TestFillFallbackMarks(t *testing.T) {
-	const marks = "▸▾✓✗…↑↓←⇢"
+	const marks = "▸▾✓✗…↑↓←⇢│"
 	s := ntconsole.Screen{Prompt: ntconsole.Line{{Text: marks}}}
-	b := tinybubbles.NewBuffer(10, 1)
+	b := tinybubbles.NewBuffer(11, 1)
 	Fill(b, s, ascii{Tiny5Mono()})
-	if got, want := rowText(b, 0)[:9], "+-vx~^v<>"; got != want {
+	if got, want := rowText(b, 0)[:10], "+-vx~^v<>|"; got != want {
 		t.Errorf("stand-ins for %s = %q, want %q", marks, got, want)
 	}
 }

@@ -39,6 +39,30 @@ func TestWrapMarked(t *testing.T) {
 	}
 }
 
+func TestWrapHanging(t *testing.T) {
+	for _, c := range []struct {
+		text    string
+		w, hang int
+		want    []string
+	}{
+		{"one two three", 8, 0, []string{"one two", "three"}},
+		{"one two three four", 8, 2, []string{"one two", "three", "four"}},
+		{"abcdefghijklm", 6, 2, []string{"abcdef", "ghij", "klm"}},
+		{"ab cdefg", 7, 2, []string{"ab", "cdefg"}},
+		// What would be carried does not fit a narrower row.
+		{"\u200b abcdefgh", 8, 2, []string{" abcdefg", "h"}},
+		{"ab 世", 3, 2, []string{"ab "}}, // wider than the rows after the first
+	} {
+		var got []string
+		for _, row := range WrapHanging(Append(nil, c.text, 0, 0), c.w, c.hang) {
+			got = append(got, text(row))
+		}
+		if !slices.Equal(got, c.want) {
+			t.Errorf("%q in %d with %d off: %q, want %q", c.text, c.w, c.hang, got, c.want)
+		}
+	}
+}
+
 func TestWordBounds(t *testing.T) {
 	for _, tc := range []struct {
 		text string

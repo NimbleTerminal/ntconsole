@@ -6,6 +6,9 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"unicode/utf8"
+
+	"github.com/charmbracelet/x/ansi"
 
 	"nimbleterminal.dev/ntconsole/internal/cells"
 )
@@ -217,30 +220,92 @@ const (
 
 func wrapLines(lines []Line, w int) *wrapped {
 	k := &wrapped{lines: lines, w: w}
+	textMark := Line{{Text: strings.Repeat(" ", markW)}}
+	body := Line{{Text: bodyMark, Role: RoleMuted}}
+	textW := cells.Width(fitCells(cellsOf(textMark), w))
+	bodyW := cells.Width(fitCells(cellsOf(body), w))
 	for i, l := range lines {
-		cs := cellsOf(l)
+		mark, hang := body, bodyW
+		if i == 0 {
+			mark, hang = textMark, textW
+		}
+		if w < minMarked {
+			mark, hang = nil, 0
+		}
+		cs := fitCells(cellsOf(l), w-hang)
 		var rows [][]cell
-		switch {
-		case w < minMarked:
-			rows = cells.Wrap(cs, w)
-		case i == 0:
-			rows = cells.WrapHanging(cs, w, markW)
-		default:
-			rows = cells.Wrap(cs, w-markW)
+		if i == 0 {
+			rows = cells.WrapHanging(cs, w, hang)
+		} else {
+			rows = cells.Wrap(cs, w-hang)
 		}
 		for j, r := range rows {
 			row := lineOfCells(r)
-			switch {
-			case w < minMarked:
-			case i > 0:
-				row = append(Line{{Text: bodyMark, Role: RoleMuted}}, row...)
-			case j > 0:
-				row = append(Line{{Text: strings.Repeat(" ", markW)}}, row...)
+			if i > 0 || j > 0 {
+				row = append(slices.Clip(mark), row...)
 			}
 			k.rows = append(k.rows, row)
 		}
 	}
 	return k
+}
+
+// fitCells makes each of cs, of a question's row of at most most cells, as wide
+// as a terminal may draw it. One that counts by wcwidth, as Bubble Tea does
+// until the terminal says that it counts by graphemes, adds up the characters of
+// a grapheme: a family emoji is eight cells to it, and a letter with a spacing
+// vowel sign two. A row that was full by graphemes would be cut at its edge,
+// with words that nobody has then seen. So a cell is given the larger count, and
+// a grapheme that is wider than a row is split into its parts, which can go on
+// rows of their own. Its text is all there, though such a terminal, and one that
+// counts by graphemes, may draw the parts apart. cs may be changed.
+func fitCells(cs []cell, most int) []cell {
+	var out []cell
+	done := 0 // the cells of cs that are in out
+	for i, c := range cs {
+		// A single byte has one count, and a cell of no width is not drawn.
+		if len(c.G) == 1 || c.W == 0 {
+			continue
+		}
+		switch wc := ansi.StringWidthWc(c.G); {
+		case wc <= c.W:
+		case wc <= most:
+			cs[i].W = wc
+		default:
+			out = appendParts(append(out, cs[done:i]...), c)
+			done = i + 1
+		}
+	}
+	if done == 0 {
+		return cs
+	}
+	return append(out, cs[done:]...)
+}
+
+// appendParts appends c to dst as one cell for each of its characters that has
+// a width by wcwidth. Those without one stay with the character before, or, at
+// the start, with the one after.
+func appendParts(dst []cell, c cell) []cell {
+	for s := c.G; s != ""; {
+		n, wide := 0, false // wide once the part has a character with a width
+		for n < len(s) {
+			_, size := utf8.DecodeRuneInString(s[n:])
+			if ansi.StringWidthWc(s[n:n+size]) > 0 {
+				if wide {
+					break
+				}
+				wide = true
+			}
+			n += size
+		}
+		p := c
+		p.G, p.N = s[:n], n
+		p.W = max(ansi.StringWidth(p.G), ansi.StringWidthWc(p.G))
+		dst = append(dst, p)
+		c.Off += n
+		s = s[n:]
+	}
+	return dst
 }
 
 // questionRows returns all the rows of s.Question, wrapped to w cells: those
@@ -321,9 +386,10 @@ func listRegion(s Screen, w, spare int) (title []cell, rows []Line) {
 // be twelve rows rather than six. When Screen.Question is set its lines are
 // drawn there instead, wrapped and their rows marked (see [Screen]), in as many
 // rows as they need and there are. It is the cell renderers' layout: RenderTerm
-// (terminal) and tinyconsole (TinyBubbles) both draw these rows. Wrapping and the prompt's scroll are
-// renderer work and happen here, never in the Model's text or its Screen; the
-// Model calls this code to place the mouse and to scroll by rows.
+// (terminal) and tinyconsole (TinyBubbles) both draw these rows. Wrapping and
+// the prompt's scroll are renderer work and happen here, never in the Model's
+// text or its Screen; the Model calls this code to place the mouse and to scroll
+// by rows.
 func Layout(s Screen, w, h int) []Line {
 	out, _ := layoutRows(s, w, h)
 	return out
