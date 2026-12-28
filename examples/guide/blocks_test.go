@@ -16,10 +16,12 @@ import (
 	"testing"
 	"time"
 
+	tea "charm.land/bubbletea/v2"
 	"github.com/charmbracelet/x/ansi"
 
 	"nimbleterminal.dev/ntconsole"
 	"nimbleterminal.dev/ntconsole/blocks"
+	"nimbleterminal.dev/ntconsole/teaconsole"
 )
 
 // compile stands for work that writes as it goes, and fails.
@@ -137,6 +139,71 @@ func TestBlocksAsk(t *testing.T) {
 	press(ntconsole.Key{Code: 'y', Text: "y"})
 	if maps.Info().State != blocks.Skipped || sounds.Info().State != blocks.Running {
 		t.Errorf("the states are %v and %v", maps.Info().State, sounds.Info().State)
+	}
+}
+
+// quitter is a program that ctrl+c ends, whatever is typed.
+type quitter struct{ con *blocks.Console }
+
+func (a quitter) key(msg tea.KeyPressMsg) tea.Cmd {
+	k, name := teaconsole.KeyFrom(msg), msg.String()
+	if name == "ctrl+c" {
+		a.con.Update(k)
+		if cmd, _ := teaconsole.Copy(a.con); cmd != nil {
+			return cmd
+		}
+		return tea.Quit
+	}
+	a.con.Update(k)
+	return nil
+}
+
+func TestCtrlCOverBlocks(t *testing.T) {
+	up := tea.KeyPressMsg{Code: tea.KeyUp, Mod: tea.ModAlt}
+	x := tea.KeyPressMsg{Code: 'x', Text: "x"}
+	for _, tc := range []struct {
+		name string
+		do   func(a quitter)
+		quit bool
+	}{
+		{"nothing to do", func(quitter) {}, true},
+		{"a line typed", func(a quitter) { a.key(x) }, true},
+		{"a block marked", func(a quitter) { a.key(up) }, false},
+		{"a block marked, and typing again", func(a quitter) { a.key(up); a.key(x) }, true},
+		{"a question", func(a quitter) { a.con.Ask(ntconsole.Question{Text: "Sure?"}) }, true},
+	} {
+		con, err := blocks.New(ntconsole.Options{Prompt: "> "})
+		must(t, err)
+		con.SetSize(56, 12, nil)
+		fmt.Fprintln(con.Feed.Add(blocks.Info{Title: "compile maps"}), "hall-1.txt: ok")
+		a := quitter{con}
+		tc.do(a)
+		_, quit := a.key(tea.KeyPressMsg{Code: 'c', Mod: tea.ModCtrl})().(tea.QuitMsg)
+		if quit != tc.quit {
+			t.Errorf("%s: ctrl+c quits: %v, want %v", tc.name, quit, tc.quit)
+		}
+		if _, asking := con.Asking(); asking {
+			t.Errorf("%s: it still asks", tc.name)
+		}
+	}
+}
+
+// Without a size a console with blocks shows its prompt, and a question.
+func TestBlocksWithoutASize(t *testing.T) {
+	con, err := blocks.New(ntconsole.Options{Prompt: "> "})
+	must(t, err)
+	fmt.Fprintln(con.Feed.Add(blocks.Info{Title: "compile maps", Open: true}), "hall-1.txt: ok")
+	con.SetSize(56, 12, nil)
+	if got := screenOf(con, 56, 12); !strings.Contains(got, "hall-1.txt") {
+		t.Errorf("with a size it shows:\n%s", got)
+	}
+	con.SetSize(0, 0, nil)
+	if got := screenOf(con, 56, 12); got != ">" {
+		t.Errorf("without a size it shows:\n%s", got)
+	}
+	con.Ask(ntconsole.Question{Text: "Sure?"})
+	if got := screenOf(con, 56, 12); !strings.HasPrefix(got, "Sure?\n") || strings.Contains(got, "maps") {
+		t.Errorf("without a size it asks:\n%s", got)
 	}
 }
 

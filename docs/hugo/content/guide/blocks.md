@@ -105,6 +105,8 @@ In the middle of a long block, this first shows the block's title. The view retu
 
 A [question]({{< relref "commands#asking-before-doing-it" >}}) takes its rows from the blocks, and marks them as it does in a plain console. It ends browsing, and the keys for it do nothing until it is answered. The block stays marked.
 
+A program that quits with ctrl+c gives the console the key first, or it quits where the prompt's row says that the key copies. It then looks whether there is [something to copy]({{< relref "hosting#ctrlc" >}}). `con.Busy()` and `con.Marked()` do not tell, because a block stays marked while you type the next line.
+
 `con.Busy()` is true while browsing and while a block is marked. Check it before you use esc for something of your own, as in [Putting it in a game]({{< relref "hosting#esc" >}}).
 
 ## Doing something with a block

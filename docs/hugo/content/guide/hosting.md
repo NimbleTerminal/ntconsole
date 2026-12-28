@@ -81,6 +81,20 @@ A click can move them too: see [Mouse](#mouse).
 
 With text selected, Ctrl+C copies it. While a question shows, it dismisses that. Otherwise it clears the line. On an empty line `Update` returns it to you, so a program can quit on it without losing what someone was typing.
 
+A program that quits with Ctrl+C whatever is typed gives it to the console first all the same, and quits if there is nothing to [copy](#clipboard):
+
+```go
+if name == "ctrl+c" {
+	a.con.Update(k)
+	if cmd, _ := teaconsole.Copy(a.con); cmd != nil {
+		return cmd
+	}
+	return tea.Quit
+}
+```
+
+This needs every earlier copy to have been taken, after each `Update` and `Mouse`.
+
 ## Size
 
 Tell the console how large you draw it whenever that changes:
@@ -90,6 +104,18 @@ g.con.SetSize(width, height/2, frame) // the same numbers you draw it with
 ```
 
 It then scrolls by the rows on screen, so a long line that wraps can be read to its end and a page is a page. Without a size it still works, but the scrolling keys move by whole log lines, and no [question](#questions) can be answered.
+
+The console cannot see how large the terminal is. If you draw more rows than it has, so that it cuts off the console's end, give the console no size for as long as that lasts:
+
+```go
+if top+rows > height { // the terminal cuts off its end
+	g.con.SetSize(0, 0, nil)
+} else {
+	g.con.SetSize(width, rows, frame)
+}
+```
+
+Otherwise a question whose end was cut off counts as read, and takes an answer. A console with [blocks]({{< relref "blocks" >}}) shows only its prompt and a question until it has a size again.
 
 ## Questions
 

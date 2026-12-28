@@ -396,6 +396,39 @@ func (g *player) size(width, height int, frame *ntconsole.Frame) {
 	g.con.SetSize(width, height/2, frame) // the same numbers you draw it with
 }
 
+// fit is size for a program that draws the console from row top on, in rows
+// rows, however small the terminal is.
+func (g *player) fit(top, rows, width, height int, frame *ntconsole.Frame) {
+	if top+rows > height { // the terminal cuts off its end
+		g.con.SetSize(0, 0, nil)
+	} else {
+		g.con.SetSize(width, rows, frame)
+	}
+}
+
+// A question whose end the terminal cut off takes no answer.
+func TestCutOffQuestion(t *testing.T) {
+	now := time.Unix(0, 0)
+	con, err := ntconsole.New(ntconsole.Options{Prompt: "> ", Now: func() time.Time { return now }})
+	must(t, err)
+	g := &player{con: con, open: true}
+	answer := "none"
+	con.Ask(ntconsole.Question{Text: "Sure?", Done: func(a string) error { answer = a; return nil }})
+	const top, rows, width = 2, 8, 40
+	for _, tc := range []struct {
+		height int
+		want   string
+	}{{top + rows - 1, "none"}, {top + rows, "yes"}} {
+		g.fit(top, rows, width, tc.height, nil)
+		ntconsole.Layout(con.Screen(), width, rows)
+		now = now.Add(time.Second)
+		if con.Update(ntconsole.Key{Code: 'y', Text: "y"}); answer != tc.want {
+			t.Errorf("in a terminal of %d rows the answer to y is %q, want %q", tc.height, answer, tc.want)
+		}
+		now = now.Add(time.Second)
+	}
+}
+
 func (g *player) mouse(msg tea.MouseMsg, x, y, w, h int, frame *ntconsole.Frame) {
 	if ev, ok := teaconsole.MouseFrom(msg, x, y); ok && g.open {
 		g.con.Mouse(ev, g.con.Screen(), w, h, frame)
