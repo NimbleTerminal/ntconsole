@@ -530,16 +530,16 @@ func TestLayoutQuestion(t *testing.T) {
 		w, h, top int
 		want      []string
 	}{
-		{"it fits, over the list", 20, 6, 0, []string{"two", "Delete the level?", "a.txt", "", "b.txt", "y yes · n no"}},
-		{"it opens at its start", 20, 4, 0, []string{"Delete the level?", "a.txt", "", "y yes · n no"}},
-		{"it stops at its end", 20, 4, 9, []string{"a.txt", "", "b.txt", "y yes · n no"}},
-		{"it wraps", 13, 7, 0, []string{"two", "Delete the", "level?", "a.txt", "", "b.txt", "yes · n no"}},
+		{"it fits, over the list", 20, 6, 0, []string{"two", "Delete the level?", "│ a.txt", "│", "│ b.txt", "y yes · n no"}},
+		{"it opens at its start", 20, 4, 0, []string{"Delete the level?", "│ a.txt", "│", "y yes · n no"}},
+		{"it stops at its end", 20, 4, 9, []string{"│ a.txt", "│", "│ b.txt", "y yes · n no"}},
+		{"it wraps", 13, 7, 0, []string{"two", "Delete the", "  level?", "│ a.txt", "│", "│ b.txt", " yes · n no"}},
 		{"no room", 20, 1, 0, []string{"y yes · n no"}},
 	} {
 		s.questionTop = c.top
 		var got []string
 		for _, l := range Layout(s, c.w, c.h) {
-			got = append(got, strings.TrimSpace(l.Text()))
+			got = append(got, strings.TrimRight(l.Text(), " "))
 		}
 		if !slices.Equal(got, c.want) {
 			t.Errorf("%s: got %q, want %q", c.name, got, c.want)

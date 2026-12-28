@@ -344,7 +344,7 @@ func TestAskScrollingKeys(t *testing.T) {
 			}
 			up()
 			got := rows(a.Console)
-			if want := fmt.Sprint("  step ", 59-1-n); got[a.h-6] != want || got[a.h-5] != moreBelow || !slices.Equal(got[a.h-4:], []string{"Delete?", "a.txt", "b.txt", answers}) {
+			if want := fmt.Sprint("  step ", 59-1-n); got[a.h-6] != want || got[a.h-5] != moreBelow || !slices.Equal(got[a.h-4:], []string{"Delete?", "│ a.txt", "│ b.txt", answers}) {
 				t.Errorf("%s shows, over a question of 3 rows,\n%s\nwant %q last", name, strings.Join(got, "\n"), want)
 			}
 			press(a.Console, "ctrl+end")
@@ -360,11 +360,11 @@ func TestAskScrollingKeys(t *testing.T) {
 		}
 		first("a question of 41 rows", "Delete?")
 		press(a.Console, "pgdown")
-		first("pgdown", fmt.Sprint("file ", min(a.h-2, 41-(a.h-1))))
+		first("pgdown", fmt.Sprint("│ file ", min(a.h-2, 41-(a.h-1))))
 		press(a.Console, "pgup")
 		first("pgup", "Delete?")
 		a.wheel(a.Screen(), false)
-		first("the wheel, down", "file 3")
+		first("the wheel, down", "│ file 3")
 		a.wheel(a.Screen(), true)
 		first("the wheel, up", "Delete?")
 		a.wheel(a.Screen(), true)
@@ -457,7 +457,7 @@ func TestQuestionTakesAllRows(t *testing.T) {
 				t.Errorf("%s: %d rows of blocks", what, n)
 			}
 			for i, r := range rowsOf(s, a.w, a.h)[:max(0, a.h-1)] {
-				if r != "Delete?" && !strings.HasPrefix(r, "file ") {
+				if r != "Delete?" && !strings.HasPrefix(r, "│ file ") {
 					t.Errorf("%s: row %d is %q", what, i, r)
 				}
 			}
@@ -716,7 +716,7 @@ func TestOpenUnderAQuestion(t *testing.T) {
 	})
 	enter(a.Console, "/open")
 	got := strings.Join(rows(a.Console), "\n")
-	for _, want := range []string{"▾ step 0\n  step 0 line 0\n", "\n  step 0 line 4\n", "\nDelete?\na.txt\nb.txt\n" + answers} {
+	for _, want := range []string{"▾ step 0\n  step 0 line 0\n", "\n  step 0 line 4\n", "\nDelete?\n│ a.txt\n│ b.txt\n" + answers} {
 		if !strings.Contains(got, want) {
 			t.Errorf("%q is not in view:\n%s", want, got)
 		}

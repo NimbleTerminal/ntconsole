@@ -162,7 +162,7 @@ deleted Two Rooms
 
 `Ask` returns at once, so what depends on the answer goes in `Done`. It is called where `Run` is, may do what `Run` may, and an error it returns is logged. Its argument is the ID of the answer, or `""` if the question was dismissed.
 
-- `Body` is more to read, shown under `Text`: the files that would go, say. It keeps its line breaks and is not logged.
+- `Body` is more to read, shown under `Text`: the files that would go, say. It keeps its line breaks and is not logged. Each of its rows begins with `│ `, and a row that `Text` wraps onto begins with two spaces. Only the first row of a question starts at the left edge, so words in it that came from elsewhere cannot pass for a question of their own. A console narrower than 8 cells has no room for this.
 - `Answers` replaces yes and no. Each has an `ID` for `Done`, the `Keys` that choose it and a `Label`. One with `Disabled` set is not offered. Give `esc` only to an answer that does nothing, because it does not wait for the question to be read.
 - `Live` says whether the question still wants an answer. Once it returns false, the question goes away and `Done` is not called. It must not use the console itself.
 - A question asked while another shows waits its turn. The program can ask too, with `con.Ask`.

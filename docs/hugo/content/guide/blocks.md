@@ -103,7 +103,7 @@ Alt+up, or ctrl+o, leaves the prompt and marks the newest block. From there the 
 
 In the middle of a long block, this first shows the block's title. The view returns to where you were reading when you go into the block's lines or leave, unless you scrolled or marked something else.
 
-A [question]({{< relref "commands#asking-before-doing-it" >}}) ends browsing, and the keys for it do nothing until it is answered. The block stays marked.
+A [question]({{< relref "commands#asking-before-doing-it" >}}) takes its rows from the blocks, and marks them as it does in a plain console. It ends browsing, and the keys for it do nothing until it is answered. The block stays marked.
 
 `con.Busy()` is true while browsing and while a block is marked. Check it before you use esc for something of your own, as in [Putting it in a game]({{< relref "hosting#esc" >}}).
 

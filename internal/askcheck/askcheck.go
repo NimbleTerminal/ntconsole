@@ -19,6 +19,9 @@ import (
 // answer it.
 const settle = 400 * time.Millisecond
 
+// minMarked is the fewest cells in which a question's rows are marked.
+const minMarked = 8
+
 // TB is what a Book needs of a *testing.T.
 type TB interface {
 	Helper()
@@ -183,6 +186,19 @@ func (b *Book) Frame(lines []string, w, h int, layout Layout) {
 	}
 	if !strings.HasSuffix(strings.Join(all, ""), q.tag) {
 		b.t.Fatalf("%s is laid out as %q, which does not end with its last line", q.tag, all)
+	}
+	// Only the first of them starts at the left edge: then come those of the
+	// text, set in, and those of the body, marked.
+	body := false
+	for i, r := range all[1:] {
+		marked := strings.HasPrefix(r, "│ ")
+		body = body || marked
+		if w >= minMarked && !marked && (body || !strings.HasPrefix(r, "  ")) {
+			b.t.Fatalf("row %d of %s has no mark, in %d cells: %q", i+1, q.tag, w, all)
+		}
+	}
+	if w >= minMarked && !body {
+		b.t.Fatalf("no row of the body of %s is marked, in %d cells: %q", q.tag, w, all)
 	}
 	// The rows above the prompt are some page of those.
 	n := min(len(above), len(all))

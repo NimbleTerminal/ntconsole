@@ -12,11 +12,15 @@ Added:
   waits only for the 400 ms, and ctrl+c for neither. It needs `Model.SetSize`.
   `Model.Asking` returns the question that shows, `Model.Popup` how many rows
   are taken above the prompt, and `Options.Now` is a clock for tests.
+  Only the first row of a question starts at the left edge: the rows its text
+  wraps onto are set in by two spaces and those of its body begin with `│ `, so
+  that no words in it can pass for a question.
 - `Key.Repeat` is set while a held key repeats, so that it doesn't answer a
   question. `teaconsole.KeyFrom` sets it from Bubble Tea's `IsRepeat`, which
   only some terminals report.
 - `Screen.Question` holds the lines of a question. `Layout` draws them above the
-  prompt, in place of the list; a renderer that doesn't use `Layout` has to.
+  prompt, in place of the list; a renderer that doesn't use `Layout` has to,
+  and has to mark their rows too.
 - A `blocks.Console` asks questions too. One that shows ends browsing, takes
   its rows from the blocks, and has the keys but for ctrl+t, a selection's and,
   if it fits, those for scrolling.

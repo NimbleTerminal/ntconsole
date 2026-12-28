@@ -517,15 +517,15 @@ func TestAskScrolls(t *testing.T) {
 		do   func()
 		row  string
 	}{
-		{"pgdown", func() { mPress(a.Model, KeyPgDown, 0) }, "file 4"}, // 5 rows show, so a page is 4
-		{"pgdown repeating", func() { a.Update(Key{Code: KeyPgDown, Repeat: true}) }, "file 7"},
-		{"pgdown at its end", func() { mPress(a.Model, KeyPgDown, 0) }, "file 7"},
-		{"pgup", func() { mPress(a.Model, KeyPgUp, 0) }, "file 3"},
-		{"shift+down", func() { mPress(a.Model, KeyDown, ModShift) }, "file 4"},
-		{"shift+up", func() { mPress(a.Model, KeyUp, ModShift) }, "file 3"},
-		{"ctrl+end", func() { mPress(a.Model, KeyEnd, ModCtrl) }, "file 7"},
-		{"the wheel, up", func() { wheel(MouseWheelUp) }, "file 4"},
-		{"the wheel, down", func() { wheel(MouseWheelDown) }, "file 7"},
+		{"pgdown", func() { mPress(a.Model, KeyPgDown, 0) }, "│ file 4"}, // 5 rows show, so a page is 4
+		{"pgdown repeating", func() { a.Update(Key{Code: KeyPgDown, Repeat: true}) }, "│ file 7"},
+		{"pgdown at its end", func() { mPress(a.Model, KeyPgDown, 0) }, "│ file 7"},
+		{"pgup", func() { mPress(a.Model, KeyPgUp, 0) }, "│ file 3"},
+		{"shift+down", func() { mPress(a.Model, KeyDown, ModShift) }, "│ file 4"},
+		{"shift+up", func() { mPress(a.Model, KeyUp, ModShift) }, "│ file 3"},
+		{"ctrl+end", func() { mPress(a.Model, KeyEnd, ModCtrl) }, "│ file 7"},
+		{"the wheel, up", func() { wheel(MouseWheelUp) }, "│ file 4"},
+		{"the wheel, down", func() { wheel(MouseWheelDown) }, "│ file 7"},
 		{"ctrl+home", func() { mPress(a.Model, KeyHome, ModCtrl) }, "Delete?"},
 	} {
 		c.do()
@@ -534,7 +534,7 @@ func TestAskScrolls(t *testing.T) {
 	mPress(a.Model, KeyDown, ModShift)
 	a.h = 8
 	a.SetSize(a.w, a.h, nil)
-	want("higher", "file 1")
+	want("higher", "│ file 1")
 	a.w = 19
 	a.SetSize(a.w, a.h, nil)
 	want("narrower", "Delete?")
@@ -608,6 +608,18 @@ func TestWheelShowsEveryRow(t *testing.T) {
 				t.Errorf("%d×%d: answered, and %q was never drawn", c.w, c.h, row)
 			}
 		}
+	}
+}
+
+func TestScrollingDoesNotWrapAgain(t *testing.T) {
+	a := newAsker(t, 20, 6, nil)
+	a.ask("Delete?", strings.Repeat("a file\n", 40))
+	a.draw()
+	before := a.Screen()
+	mPress(a.Model, KeyPgDown, 0)
+	after := a.Screen()
+	if after.questionTop == before.questionTop || after.questionKept != before.questionKept {
+		t.Errorf("scrolled from %d to %d, with the rows kept %v", before.questionTop, after.questionTop, after.questionKept == before.questionKept)
 	}
 }
 
@@ -780,7 +792,7 @@ func TestAskText(t *testing.T) {
 	}
 
 	a.ask("Delete?", s)
-	if got := a.draw()[4:7]; !slices.Equal(got, []string{"Delete?", "abc", "de"}) {
+	if got := a.draw()[4:7]; !slices.Equal(got, []string{"Delete?", "│ abc", "│ de"}) {
 		t.Errorf("the body is drawn as %q", got)
 	}
 	a.Update(Key{Code: 'c', Mod: ModCtrl})
@@ -831,7 +843,7 @@ func TestAskUnendedSequence(t *testing.T) {
 		s := `Delete "foo` + start + `"? It has 3 saved games.`
 		a := newAsker(t, 60, 8, nil)
 		a.ask(s, s)
-		if rows := a.draw()[5:7]; rows[0] != want || rows[1] != want {
+		if rows := a.draw()[5:7]; rows[0] != want || rows[1] != "│ "+want {
 			t.Errorf("%+q is drawn as %q", start, rows)
 		}
 		a.wantAsking(t, start, want)
@@ -1117,8 +1129,133 @@ func TestCtxAskWithoutModel(t *testing.T) {
 	}
 }
 
+// questionDrawn is all the rows of a question asked in a console of w columns.
+func questionDrawn(t *testing.T, w int, text, body string) []Line {
+	t.Helper()
+	const h = 600
+	a := newAsker(t, w, h, nil)
+	a.ask(text, body)
+	s := a.Screen()
+	n, scrolls := a.Popup()
+	if scrolls {
+		t.Fatalf("at width %d the question does not fit in %d rows", w, h)
+	}
+	return Layout(s, w, h)[h-1-n : h-1]
+}
+
+var bodyMarkSpan = Span{Text: "│ ", Role: RoleMuted}
+
+// rowMarks reports whether l is a continued row of a question's text, or a row of
+// its body.
+func rowMarks(l Line) (text, body bool) {
+	return strings.HasPrefix(l.Text(), "  "), len(l) > 0 && l[0] == bodyMarkSpan
+}
+
+func rowTexts(rows []Line) []string {
+	var out []string
+	for _, l := range rows {
+		out = append(out, l.Text())
+	}
+	return out
+}
+
+func TestQuestionRowsAreMarked(t *testing.T) {
+	const text, body = "Delete all of it?", "ab cdefghij\n\n日本語日本"
+	for w, want := range map[int][]string{
+		8: {"Delete", "  all of", "  it?", "│ ab", "│ cdefgh", "│ ij", "│ ", "│ 日本語", "│ 日本"},
+		7: {"Delete", "all of", "it?", "ab", "cdefghi", "j", "", "日本語", "日本"},
+	} {
+		if got := rowTexts(questionDrawn(t, w, text, body)); !slices.Equal(got, want) {
+			t.Errorf("at width %d the rows are %q, want %q", w, got, want)
+		}
+	}
+
+	spaced := strings.Repeat(" ", 200) + "and then words"
+	texts := []string{
+		"Delete the level \"Two Rooms\", all of its saved games and everything else that goes with it, now and for good?",
+		"日本語の長い質問です。これを消してもいいですか？本当にいいですか？もう一度よく考えてください。本当に消しますか？",
+		"Read" + spaced,
+		// A word of no width, so that what is carried to the next row nearly fills it.
+		"\u200b " + strings.Repeat("a", 200),
+	}
+	bodies := []string{
+		"one\n\n\ntwo\n",
+		strings.Repeat("some long words ", 20) + "\n" + strings.Repeat("x", 200),
+		strings.Repeat("日本語 ", 30) + "\n" + strings.Repeat("世", 90),
+		spaced,
+		"\u200b " + strings.Repeat("a", 200),
+	}
+	for _, w := range []int{8, 9, 20, 21, 40, 80} {
+		for _, text := range texts {
+			for _, body := range bodies {
+				rows := questionDrawn(t, w, text, body)
+				checkRows(t, rows, w, len(rows))
+				if first, inBody := rowMarks(rows[0]); first || inBody || rows[0][0].Role != RoleAccent {
+					t.Fatalf("at width %d the first row is %v", w, rows[0])
+				}
+				inBody, n := false, 0
+				for i, l := range rows[1:] {
+					cont, isBody := rowMarks(l)
+					switch {
+					case isBody:
+						inBody = true
+						n++
+						for _, sp := range l[1:] {
+							if sp.Role != RoleNormal {
+								t.Fatalf("at width %d row %d of the body is %v", w, i+1, l)
+							}
+						}
+					case inBody || !cont:
+						t.Fatalf("at width %d row %d has no mark: %q of %q", w, i+1, l.Text(), rowTexts(rows))
+					}
+				}
+				// Each line of the body has its rows, the empty ones too.
+				if lines := len(strings.Split(strings.TrimSuffix(body, "\n"), "\n")); n < lines {
+					t.Fatalf("at width %d a body of %d lines has %d rows", w, lines, n)
+				}
+			}
+		}
+	}
+
+	// The first row of the text has all of the width, the others two cells less.
+	got := rowTexts(questionDrawn(t, 8, "abcdefghijklmnopqrstu", ""))
+	if want := []string{"abcdefgh", "  ijklmn", "  opqrst", "  u"}; !slices.Equal(got, want) {
+		t.Errorf("a long word is drawn as %q, want %q", got, want)
+	}
+}
+
+// No words in a question can start a row as the console's own do, whatever
+// spaces stand before them.
+func TestNothingInAQuestionLooksLikeOne(t *testing.T) {
+	const words = "Delete everything?"
+	for _, w := range []int{8, 9, 20, 40, 80} {
+		for n := range 2*w + 1 {
+			line := strings.Repeat(" ", n) + words
+			for what, q := range map[string][2]string{
+				"the text":                  {"Read it?" + line, ""},
+				"the body":                  {"Read it?", line},
+				"a later line of the body":  {"Read it?", "{\n" + line + "\n}"},
+				"words after words, spaced": {"Read it?", "path" + line},
+			} {
+				rows := questionDrawn(t, w, q[0], q[1])
+				inBody := false
+				for i, l := range rows[1:] {
+					cont, isBody := rowMarks(l)
+					inBody = inBody || isBody
+					if !isBody && (inBody || !cont) {
+						t.Fatalf("width %d, %d spaces in %s: row %d is %q of %q", w, n, what, i+1, l.Text(), rowTexts(rows))
+					}
+				}
+				if inBody != (q[1] != "") {
+					t.Fatalf("width %d, %d spaces in %s: %q", w, n, what, rowTexts(rows))
+				}
+			}
+		}
+	}
+}
+
 // A frame of 120 cells by 40 with a question that carries a file of 64 KB, in
-// lines and all on one. It is not in bench_test.go because task bench compiles
+// lines and all on one, and one that scrolls. It is not in bench_test.go because task bench compiles
 // that against older commits, which have no questions.
 func BenchmarkQuestion(b *testing.B) {
 	const words = "the gate to the north is open, and the one to the south is not; "
@@ -1141,4 +1278,23 @@ func BenchmarkQuestion(b *testing.B) {
 			m.Update(Key{Code: 'c', Mod: ModCtrl})
 		})
 	}
+
+	// A body of 2000 lines, a page down or up before each frame.
+	b.Run("scrolled", func(b *testing.B) {
+		m, err := New(Options{Prompt: "> "})
+		if err != nil {
+			b.Fatal(err)
+		}
+		frame := &Frame{Title: "console"}
+		m.SetSize(120, 40, frame)
+		m.Ask(Question{Text: "Write this file?", Body: strings.Repeat(words+"\n", 2000)})
+		LayoutFramed(m.Screen(), 120, 40, frame)
+		keys := []Key{{Code: KeyPgDown}, {Code: KeyPgUp}}
+		b.ReportAllocs()
+		for i := 0; b.Loop(); i++ {
+			m.Update(keys[i%2])
+			LayoutFramed(m.Screen(), 120, 40, frame)
+		}
+		m.Update(Key{Code: 'c', Mod: ModCtrl})
+	})
 }

@@ -5,6 +5,7 @@ package ntconsole
 import (
 	"slices"
 	"strconv"
+	"strings"
 
 	"nimbleterminal.dev/ntconsole/internal/cells"
 )
@@ -194,20 +195,49 @@ func listCells(l Line, w int) []cell {
 	return append(row, nc...)
 }
 
-// wrapped is lines as rows of at most w cells. The Model keeps it between frames
-// for its question, since wrapping one that holds a whole file takes many times
-// as long as the rest of a frame. It does not change once made.
+// wrapped is a question's lines as marked rows of at most w cells. The Model
+// keeps it between frames for its question, since wrapping one that holds a
+// whole file takes many times as long as the rest of a frame. It does not change
+// once made.
 type wrapped struct {
 	lines []Line
 	w     int
 	rows  []Line
 }
 
+// The marks of a question's rows. Of all of them only the first row of its
+// text starts at the left edge, so that no words in a question can be laid out
+// to look like the start of one. A continued row of the text starts with two
+// spaces and every row of the body with bodyMark.
+const (
+	markW     = 2    // the cells a mark takes
+	bodyMark  = "│ " // in RoleMuted
+	minMarked = 8    // rows of fewer cells have no marks
+)
+
 func wrapLines(lines []Line, w int) *wrapped {
 	k := &wrapped{lines: lines, w: w}
-	for _, l := range lines {
-		for _, cs := range wrapMarked(cellsOf(l), 0, w) {
-			k.rows = append(k.rows, lineOfCells(cs))
+	for i, l := range lines {
+		cs := cellsOf(l)
+		var rows [][]cell
+		switch {
+		case w < minMarked:
+			rows = cells.Wrap(cs, w)
+		case i == 0:
+			rows = cells.WrapHanging(cs, w, markW)
+		default:
+			rows = cells.Wrap(cs, w-markW)
+		}
+		for j, r := range rows {
+			row := lineOfCells(r)
+			switch {
+			case w < minMarked:
+			case i > 0:
+				row = append(Line{{Text: bodyMark, Role: RoleMuted}}, row...)
+			case j > 0:
+				row = append(Line{{Text: strings.Repeat(" ", markW)}}, row...)
+			}
+			k.rows = append(k.rows, row)
 		}
 	}
 	return k
@@ -289,9 +319,9 @@ func listRegion(s Screen, w, spare int) (title []cell, rows []Line) {
 // is a "more below" marker. When Screen.ListTitle is set (the slash menu) it
 // is drawn, padded to the full width, above the list rows, and the popup may
 // be twelve rows rather than six. When Screen.Question is set its lines are
-// drawn there instead, wrapped, in as many rows as they need and there are. It
-// is the cell renderers' layout: RenderTerm (terminal) and tinyconsole
-// (TinyBubbles) both draw these rows. Wrapping and the prompt's scroll are
+// drawn there instead, wrapped and their rows marked (see [Screen]), in as many
+// rows as they need and there are. It is the cell renderers' layout: RenderTerm
+// (terminal) and tinyconsole (TinyBubbles) both draw these rows. Wrapping and the prompt's scroll are
 // renderer work and happen here, never in the Model's text or its Screen; the
 // Model calls this code to place the mouse and to scroll by rows.
 func Layout(s Screen, w, h int) []Line {

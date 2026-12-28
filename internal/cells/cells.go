@@ -122,7 +122,12 @@ func Fit(text string, off int, role uint8, w int) []Cell {
 // Wrap breaks cs into rows of at most w cells. It breaks after a space when
 // the row has one past its first word, and otherwise inside the word. A
 // grapheme wider than w is dropped.
-func Wrap(cs []Cell, w int) [][]Cell {
+func Wrap(cs []Cell, w int) [][]Cell { return WrapHanging(cs, w, 0) }
+
+// WrapHanging is Wrap with every row after the first hang cells narrower, to
+// leave room for what is put before them. A grapheme wider than those rows is
+// dropped.
+func WrapHanging(cs []Cell, w, hang int) [][]Cell {
 	var rows [][]Cell
 	var row []Cell
 	rowW := 0
@@ -134,18 +139,22 @@ func Wrap(cs []Cell, w int) [][]Cell {
 		}
 		return r
 	}
+	later := w - hang
+	limit := w // of the row being made
 	for _, c := range cs {
-		if c.W > w {
+		if c.W > later {
 			continue
 		}
 		wrapped := false
-		if rowW+c.W > w {
+		if rowW+c.W > limit {
 			wrapped = true
-			if c.G != " " && lastSpace >= 0 {
+			limit = later
+			// What would be carried to the next row has to fit there.
+			if c.G != " " && lastSpace >= 0 && Width(row[lastSpace+1:]) <= later {
 				rest := append([]Cell(nil), row[lastSpace+1:]...)
 				rows = append(rows, trim(row[:lastSpace]))
 				row, rowW = rest, Width(rest)
-				if rowW+c.W > w {
+				if rowW+c.W > limit {
 					// The dropped head was narrower than c (a zero-width
 					// word), so c still does not fit after the carried tail.
 					rows = append(rows, row)

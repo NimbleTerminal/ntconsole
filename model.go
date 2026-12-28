@@ -472,6 +472,15 @@ func (m *Model) acceptSearch() {
 // its title line; ListTitle is nil otherwise. Question holds the lines of the
 // question being asked, unwrapped, nil for none; while it is set they are drawn
 // above the prompt, and List and ListTitle are not.
+//
+// A renderer that draws Question itself must keep a line of it, which the
+// program may have taken from anyone, from looking like a question of its own.
+// Of all the rows of a question, only the first row of the first line may start at
+// the left edge. Layout starts a continued row of the first line with two
+// spaces, and every row of the other lines, empty ones too, with "│ " in
+// RoleMuted. It wraps each row to the width the mark leaves, and marks none
+// where a row has fewer than 8 cells.
+//
 // Cursor is a byte offset into Prompt.Text().
 // The mouse selection's part of the log lines is in RoleSelection.
 type Screen struct {
