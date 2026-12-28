@@ -16,6 +16,7 @@
 
 - **Prompt**: emacs-style editing with a kill ring, history that survives restarts, reverse search.
 - **Commands**: aliases, quoted arguments, help, and a menu that completes names and values as you type.
+- **Questions**: a command or your program asks before it does something, or before it lets an AI agent do it, and one key answers.
 - **Log**: written from any goroutine, scrolled by the rows on screen, and showing a line while it is still being written.
 - **Mouse**: select by drag, word or line, and copy.
 - **Drawing**: terminal text or an `image.RGBA`, with an optional frame, or a renderer of your own.

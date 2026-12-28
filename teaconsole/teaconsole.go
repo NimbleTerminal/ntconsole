@@ -46,8 +46,13 @@ var specialKeys = map[rune]rune{
 // a shifted key reported without text (shift+a, shift+1) types its
 // ShiftedCode ("A", "!").
 // Keys ntconsole has no name for (function keys, media keys, bare modifiers)
-// become the zero Key, which the editor declines. Repeat is Bubble Tea's
-// IsRepeat, which only some terminals report.
+// become the zero Key, which the editor declines.
+//
+// Repeat is Bubble Tea's IsRepeat. A terminal that can report it does so only if
+// the View asks, with ReportEventTypes in its KeyboardEnhancements. For keys that
+// type text it takes ReportAllKeysAsEscapeCodes as well, and with that
+// ReportAssociatedText. A program that asks questions needs them (see
+// [ntconsole.Model.Ask]), or a held key can answer one.
 func KeyFrom(msg tea.KeyPressMsg) ntconsole.Key {
 	k := keyFrom(msg)
 	k.Repeat = msg.IsRepeat

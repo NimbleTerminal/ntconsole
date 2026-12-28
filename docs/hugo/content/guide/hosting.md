@@ -134,16 +134,30 @@ Otherwise a question whose end was cut off counts as read, and takes an answer. 
 
 ## Questions
 
-A command or the program can [ask something]({{< relref "commands#asking-before-doing-it" >}}). The console does most of the work. Three things are left to you:
+A command or the program can [ask something]({{< relref "commands#asking-before-doing-it" >}}). The console does most of the work. This is left to you:
 
-- **Call `SetSize`.** Without a size the console cannot know whether the end of the question was shown, so no key answers it, and the prompt's row says so. Call `SetSize(0, 0, nil)` when you hide the console, or a question left open in it can be answered by the first key typed as it [opens again](#size).
-- **Show the console if it is hidden.** A question waits until it is seen:
+- **Ask on the goroutine that owns the console.** A request from elsewhere, such as an AI agent's, arrives on another one. Pass it across as a [remote line]({{< relref "remote#serving" >}}) is, and call `con.Ask` there.
+- **Call `SetSize`.** Without a size the console cannot know whether the end of the question was shown, so no key answers it, and the prompt's row says so. Call `SetSize(0, 0, nil)` when you hide the console, or a question left open in it can be answered by the first key typed as it [opens again](#size), and also while the terminal [cuts off the console's end](#size).
+- **Show the console if it is hidden,** or give it the keys if it is [always on screen](#a-console-that-is-always-on-screen). A question waits until it is seen:
 
 ```go
 if _, asking := g.con.Asking(); asking {
 	g.show(true)
 }
 ```
+
+- **Ask the terminal which keys repeat,** so that a key held down as the question appears does not answer it. Bubble Tea does so only if your `View` says it:
+
+```go
+_, asking := a.con.Asking()
+v.KeyboardEnhancements = tea.KeyboardEnhancements{
+	ReportEventTypes:           true,
+	ReportAllKeysAsEscapeCodes: asking, // a letter's repeats need this one
+	ReportAssociatedText:       asking, // and with it, this one
+}
+```
+
+Leave the first one on. A key can still be held after its answer, and repeats of ctrl+c that are not reported as such would quit your program. Those of a letter are typed into the line then, as the other two are off again. With these set you also get a `tea.KeyReleaseMsg`, so handle `tea.KeyPressMsg` and not `tea.KeyMsg`. Not every terminal [can report repeats]({{< relref "limits" >}}).
 
 - **Report it, if you report your state.** `Asking` is what `hub.State` and `teaconsole.Status` want to know:
 

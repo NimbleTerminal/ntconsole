@@ -27,8 +27,10 @@ Added:
   into something that counts no cells, as the letter after U+0600 does.
 - `Key.Repeat` is set while a held key repeats, so that it doesn't answer a
   question. The key that did does nothing more until it is pressed again, or
-  the ctrl+c that dismissed one could quit the program. `teaconsole.KeyFrom` sets it from Bubble Tea's `IsRepeat`, which
-  only some terminals report.
+  the ctrl+c that dismissed one could quit the program. `teaconsole.KeyFrom`
+  sets it from Bubble Tea's `IsRepeat`, which needs a terminal that reports
+  repeats and a `View` that asks for them in its `KeyboardEnhancements`. The
+  guide shows how under "Questions".
 - `Screen.Question` holds the lines of a question. `Layout` draws them above the
   prompt, in place of the list; a renderer that doesn't use `Layout` has to,
   and has to mark their rows too.

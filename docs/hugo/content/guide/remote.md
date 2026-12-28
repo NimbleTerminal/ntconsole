@@ -72,6 +72,8 @@ con.Registry.Register(ntconsole.Command{
 
 It answers for the line being run, so ask it in `Run` or `OnText` itself, not later from a function given to `ctx.Go`.
 
+While a [question]({{< relref "commands#asking-before-doing-it" >}}) shows, `Run` still runs lines. A line can ask a question too, but none can answer one. To refuse lines meanwhile, check `con.Asking()` before you call `Run`.
+
 ## Connecting
 
 From Go:

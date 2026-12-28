@@ -51,6 +51,10 @@ type Question struct {
 	//
 	// The answer that has esc is given before the question has been read to its
 	// end. So give esc only to an answer that does nothing.
+	//
+	// Some keys never answer: those that scroll (pgup, pgdown, shift+up,
+	// shift+down, ctrl+home and ctrl+end), ctrl+c, those in Options.Reserved and,
+	// in a blocks.Console, that of its Keys.Detail (ctrl+t).
 	Answers Actions
 	// Done is called with the ID of the answer, or "" when the question was
 	// dismissed. An error it returns is logged as a command's is. It runs in
@@ -180,7 +184,8 @@ func (m *Model) Asking() (text string, ok bool) {
 // Popup returns how many rows a list, a menu or a question takes above the
 // prompt, at the size given to SetSize, and whether it takes the scrolling
 // keys. Unlike PromptScreen it is not for drawing, and so does not count as
-// showing the question.
+// showing the question. In a blocks.Console that is browsing, a menu counts here
+// though it is not drawn.
 func (m *Model) Popup() (rows int, scrolls bool) {
 	if !m.sized() {
 		return 0, false

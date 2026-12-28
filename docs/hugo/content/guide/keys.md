@@ -65,7 +65,7 @@ While a [question]({{< relref "commands#asking-before-doing-it" >}}) shows, it h
 | those for scrolling | scroll the question if it does not fit, or else the log |
 | any other, or a paste | nothing |
 
-But for ctrl+c and scrolling, a key pressed in the first 400 ms does nothing. Then and later, any key that does nothing here, a paste too, starts the 400 ms again, so that text typed at a question does not answer it. The answers are faint until they can be given. A key that repeats because it is held down only scrolls, in a terminal that reports it, and the key that answered or dismissed does nothing more until it is pressed again.
+But for ctrl+c and scrolling, a key pressed in the first 400 ms does nothing. Then and later, any key that does nothing here, a paste too, starts the 400 ms again, so that text typed at a question does not answer it. The answers are faint until they can be given. A key that repeats because it is held down only scrolls, and the key that answered or dismissed does nothing more until it is pressed again. Both need a program that [asks for repeats]({{< relref "hosting#questions" >}}) and a terminal that reports them: any others are like new presses. If a question goes away by itself, because nobody needs the answer any more, the first key after that does nothing, since it may have been meant for the question.
 
 The line being typed comes back afterwards, with its menu, list or search.
 

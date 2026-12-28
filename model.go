@@ -282,6 +282,10 @@ func (m *Model) submit(text string) {
 // is not added to the history. It leaves the line being edited, and any
 // list or menu open over it, as they are. Run belongs to the UI goroutine,
 // as Update does. While the line runs, [Ctx.Remote] is true.
+//
+// While a question shows, Run still runs lines. One can ask a question too, but
+// none can answer one. A program that would refuse them checks [Model.Asking]
+// first.
 func (m *Model) Run(text string) {
 	m.Log.AddMarked(KindRemote, m.remoteMark(), text)
 	// Put back what was there: a typed command may run a remote line.

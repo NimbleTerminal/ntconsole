@@ -281,6 +281,48 @@ func (g *player) showQuestion() {
 	}
 }
 
+// asker is a Bubble Tea program that asks questions.
+type asker struct{ con *ntconsole.Model }
+
+func (a asker) View() tea.View {
+	v := tea.NewView(ntconsole.RenderTerm(a.con.Screen(), 40, 8, ntconsole.DefaultTermTheme()))
+	_, asking := a.con.Asking()
+	v.KeyboardEnhancements = tea.KeyboardEnhancements{
+		ReportEventTypes:           true,
+		ReportAllKeysAsEscapeCodes: asking, // a letter's repeats need this one
+		ReportAssociatedText:       asking, // and with it, this one
+	}
+	return v
+}
+
+// While it asks, the terminal is to report the repeats of every key, and after
+// that still those of ctrl+c.
+func TestAskForRepeats(t *testing.T) {
+	con := newConsole(t, &gameWorld{})
+	con.SetSize(40, 8, nil)
+	a := asker{con}
+	want := tea.KeyboardEnhancements{ReportEventTypes: true}
+	if got := a.View().KeyboardEnhancements; got != want {
+		t.Errorf("before the question: %+v", got)
+	}
+	con.Ask(ntconsole.Question{Text: "Sure?"})
+	want.ReportAllKeysAsEscapeCodes, want.ReportAssociatedText = true, true
+	if got := a.View().KeyboardEnhancements; got != want {
+		t.Errorf("while it shows: %+v", got)
+	}
+	ctrlC := tea.KeyPressMsg{Code: 'c', Mod: tea.ModCtrl}
+	if !con.Update(teaconsole.KeyFrom(ctrlC)) {
+		t.Error("ctrl+c did not dismiss it")
+	}
+	want.ReportAllKeysAsEscapeCodes, want.ReportAssociatedText = false, false
+	if got := a.View().KeyboardEnhancements; got != want {
+		t.Errorf("after it: %+v", got)
+	}
+	if ctrlC.IsRepeat = true; !con.Update(teaconsole.KeyFrom(ctrlC)) {
+		t.Error("a repeat of the ctrl+c that dismissed it would quit the program")
+	}
+}
+
 func reportState(con *ntconsole.Model, hub *remote.Hub, status *teaconsole.Status, busy bool) tea.Cmd {
 	_, asking := con.Asking()
 	hub.State(busy, asking, "")
