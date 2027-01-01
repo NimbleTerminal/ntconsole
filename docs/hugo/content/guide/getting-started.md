@@ -13,7 +13,7 @@ weight: 10
 
 ## Install
 
-`ntconsole` is a Go module and needs Go 1.26 or later. It builds with `CGO_ENABLED=0`.
+`ntconsole` is a Go module and needs Go 1.27 or later. It builds with `CGO_ENABLED=0`.
 
 ```sh
 go get nimbleterminal.dev/ntconsole@latest

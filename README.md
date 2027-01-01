@@ -24,7 +24,7 @@
 
 ## Installation
 
-`ntconsole` needs Go 1.26 or newer and builds with `CGO_ENABLED=0`.
+`ntconsole` needs Go 1.27 or newer and builds with `CGO_ENABLED=0`.
 
 ```sh
 go get nimbleterminal.dev/ntconsole@latest
