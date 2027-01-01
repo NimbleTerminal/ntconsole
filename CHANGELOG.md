@@ -1,5 +1,13 @@
 # `ntconsole` CHANGELOG
 
+## Unreleased
+
+Changed:
+
+- Needs Go 1.27, up from 1.26.
+- TinyBubbles v0.4.0 and Bubble Tea v2.4.2. The examples also use Lip Gloss
+  v2.1.2 and Booba v0.16.1.
+
 ## v0.2.0 (2026-12-27)
 
 Added:

@@ -24,7 +24,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, macos-latest, windows-latest]
+        os: [ubuntu-latest, windows-latest]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 30
     steps:
@@ -46,6 +46,25 @@ jobs:
           tinygo version
       - run: task ci
 
+  # After Linux, because these Macs may be billed by the minute. The variable
+  # MACOS_RUNNER names the runner; without it, GitHub's own Mac.
+  macos:
+    name: Check (macOS)
+    needs: check
+    if: github.event_name != 'push' || github.ref_type == 'tag' || github.ref == 'refs/heads/main'
+    runs-on: ${{ vars.MACOS_RUNNER || 'macos-latest' }}
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+          cache-dependency-path: '**/go.sum'
+      - uses: go-task/setup-task@v2
+      - run: task ci
+
   oldest-go:
     name: Oldest Go
     runs-on: ubuntu-latest
@@ -58,8 +77,8 @@ jobs:
           persist-credentials: false
       - uses: actions/setup-go@v7
         with:
-          go-version: '1.26.x'
-      # The library alone: the examples are a module that needs a newer Go.
+          go-version: '1.27.0'
+      # The library alone: programs that use it build it with their own Go.
       - run: go vet ./...
       - run: go test -count=1 ./...
 
