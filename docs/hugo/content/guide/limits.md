@@ -21,7 +21,7 @@ weight: 100
 - **A key that is held down can answer a question,** if it was pressed in the last moment before the question showed and its repeats are not reported. Only some terminals can, and only when the program [asks for it]({{< relref "hosting#questions" >}}). The first repeat comes about half a second later, and looks like a new press. Those after it come too quickly to answer.
 - **A copy may not arrive.** Some terminals refuse to let a program write the clipboard, and none say so.
 - **The image renderer draws one character to a cell.** An emoji or a wide or combined character shows its first part only, though the columns still line up. The terminal renderer handles them whole. What the font lacks is drawn as `?`, in a question too, which can be answered all the same.
-- **TinyGo and `js/wasm` have no file store and no `remote`.** The rest of the core builds for both.
+- **TinyGo and `js/wasm` have no file store, and of `remote` only the gate.** The rest of the core builds for both.
 
 ## Blocks
 

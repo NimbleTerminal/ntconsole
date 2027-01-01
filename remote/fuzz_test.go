@@ -128,3 +128,14 @@ func FuzzClientEvents(f *testing.F) {
 		}
 	})
 }
+
+// A line that passes the gate runs as the gate judged it, and no other runs.
+func FuzzGate(f *testing.F) {
+	for _, line := range []string{
+		"/speed 5", "/SP\u00a05", `/say it's "me"`, "/stop", "/stop now", "hello", " /trust edits", "/", "//speed", `/speed "5`, "/off", "/help", "/nope",
+		"/ſp\r\n5", "/go\x00", "/\xff", "/x\x1b[2J\u202e",
+	} {
+		f.Add(line)
+	}
+	f.Fuzz(func(t *testing.T, line string) { newJudged(t).runs(t, line) })
+}

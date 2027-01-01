@@ -126,7 +126,7 @@ func TestRegistryParse(t *testing.T) {
 		{line: "off", command: "off", want: Invocation{Name: "off", Raw: "off"}},
 		{line: `ld "oops`, command: "load",
 			want: Invocation{Name: "load", Raw: `ld "oops`, ArgLine: `"oops`}, err: `unterminated " quote`},
-		{line: `nope "oops`, err: `unknown command "nope" — try help`},
+		{line: `NoPe "oops`, want: Invocation{Name: "nope", Raw: `NoPe "oops`, ArgLine: `"oops`}, err: `unknown command "NoPe" — try help`},
 	} {
 		c, inv, err := r.Parse(tc.line)
 		name, got := "", ""

@@ -20,7 +20,7 @@
 | `blocks/` | `Console`: a `Model` whose output is blocks that open and close. `feed.go` holds them, `layout.go` makes their rows, `scroll.go`, `mouse.go` and `browse.go` act on them |
 | `teaconsole/` | the Bubble Tea adapter |
 | `tinyconsole/` | the image renderer and its font (`fonts/`, `internal/bdfgen`) |
-| `remote/` | driving a console from another process (native only) |
+| `remote/` | driving a console from another process (native only), and `gate.go`, which says what that process may run (everywhere) |
 | `internal/tinycheck/` | main packages that exist only for TinyGo to compile |
 | `examples/` | a separate module: `hello`, `jobs`, `snake`, and `guide` (the guide's code, as tests) |
 | `docs/hugo/`, `web/`, `scripts/` | the guide, the browser demo's page, and the demo's checks |

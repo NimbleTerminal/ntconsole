@@ -754,6 +754,55 @@ func serveRemote(ctx context.Context, p *tea.Program, con *ntconsole.Model, path
 	return server.Serve(ctx, l, remoteHost{p, hub})
 }
 
+// newGate has the rules of the commands that another process may run.
+func newGate() *remote.Gate {
+	gate := &remote.Gate{Rules: map[string]remote.Rule{
+		"speed":  remote.Allow,
+		"delete": remote.RefuseWith("only at the keyboard"),
+		"load": func(args []string) string {
+			if len(args) > 1 {
+				return "one level at a time"
+			}
+			return "" // it may run
+		},
+	}}
+	return gate
+}
+
+type gatedApp struct {
+	remoteApp
+	gate *remote.Gate
+}
+
+func (a gatedApp) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
+	switch msg := msg.(type) {
+	case remoteLine:
+		if _, err := a.gate.Check(a.con, string(msg)); err != nil {
+			a.con.Log.Add(ntconsole.KindError, err.Error())
+			break
+		}
+		a.con.Run(string(msg))
+	}
+	return a, nil
+}
+
+func TestGate(t *testing.T) {
+	world := &gameWorld{speed: 8}
+	con := newConsole(t, world)
+	registerDelete(con)
+	app := gatedApp{remoteApp{con}, newGate()}
+	app.Update(remoteLine("/delete north"))
+	refused := "/delete is not taken remotely: only at the keyboard"
+	wantLast(t, con, ntconsole.KindError, refused)
+	wantPage(t, "remote", "`"+refused+"`")
+	app.Update(remoteLine("/clear"))
+	wantLast(t, con, ntconsole.KindError, "/clear is not taken remotely: it is not classified for remote use")
+	app.Update(remoteLine("/speed 20"))
+	if world.speed != 20 {
+		t.Errorf("the speed is %v", world.speed)
+	}
+}
+
 type remoteApp struct{ con *ntconsole.Model }
 
 func (a remoteApp) Init() tea.Cmd  { return nil }

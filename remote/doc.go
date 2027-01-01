@@ -6,7 +6,8 @@
 // should use a Unix socket in a private directory: the protocol has no
 // authentication of its own) and hands the lines to a [Host], which the
 // embedding program implements; a [Hub] fans the host's events out to the
-// connected clients without ever blocking it. [Dial] is the client.
+// connected clients without ever blocking it. [Dial] is the client. A [Gate]
+// says which lines the program lets another one run.
 //
 // The protocol is newline-delimited JSON, one object per line. The server
 // speaks first, a hello: {"v":1,"app":"NAME","protocol":"ntconsole.remote/v1"} (or, when it has no room,
@@ -28,6 +29,6 @@
 // oversized line or unknown op, busy means the host declined the line,
 // and full means the server has no room for another connection.
 //
-// A client that does not keep up is dropped. The server and client are
-// native only; the package has no files for js/wasm or TinyGo.
+// A client that does not keep up is dropped. The server, the hub and the client
+// are native only; for js/wasm and TinyGo the package has just the gate.
 package remote

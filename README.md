@@ -130,7 +130,7 @@ func main() {
 | [`ntconsole/blocks`](./blocks) | The console with output made of blocks, which open and close | native, `js/wasm`, TinyGo |
 | [`ntconsole/teaconsole`](./teaconsole) | Turns Bubble Tea v2 keys, pastes and mouse events into the console's, and copies to the clipboard | native, `js/wasm` |
 | [`ntconsole/tinyconsole`](./tinyconsole) | Draws the console onto an image with TinyBubbles, in the Tiny5 Mono pixel font | native, `js/wasm`, TinyGo |
-| [`ntconsole/remote`](./remote) | Lets another process on the machine enter lines and read the log | native |
+| [`ntconsole/remote`](./remote) | Lets another process on the machine enter lines and read the log, and says which lines it may run | native; the gate everywhere |
 
 ## Examples
 

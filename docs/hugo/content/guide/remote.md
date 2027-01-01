@@ -5,7 +5,7 @@ weight: 90
 
 # Driving it from another process
 
-Package `remote` lets another process on the same machine enter lines in a running console and follow its log: a test, a script, an editor plugin or an AI agent. It is native only, with nothing for `js/wasm` or TinyGo.
+Package `remote` lets another process on the same machine enter lines in a running console and follow its log: a test, a script, an editor plugin or an AI agent. It is native only, with nothing for `js/wasm` or TinyGo but the [gate](#choosing-what-it-may-run).
 
 > **There is no authentication.** Whoever can open the socket can run any command. Put it in a directory only its owner can enter, and do not serve it over a network.
 
@@ -71,6 +71,41 @@ con.Registry.Register(ntconsole.Command{
 ```
 
 It answers for the line being run, so ask it in `Run` or `OnText` itself, not later from a function given to `ctx.Go`.
+
+## Choosing what it may run
+
+A `Gate` decides for all commands in one place, before a line runs. Each command that another process may run has a rule, and one without a rule is refused, so a command that you add later is closed until you open it:
+
+```go
+gate := &remote.Gate{Rules: map[string]remote.Rule{
+	"speed":  remote.Allow,
+	"delete": remote.RefuseWith("only at the keyboard"),
+	"load": func(args []string) string {
+		if len(args) > 1 {
+			return "one level at a time"
+		}
+		return "" // it may run
+	},
+}}
+```
+
+Ask it right before `Run`, on the goroutine that owns the console:
+
+```go
+case remoteLine:
+	if _, err := a.gate.Check(a.con, string(msg)); err != nil {
+		a.con.Log.Add(ntconsole.KindError, err.Error())
+		break
+	}
+	a.con.Run(string(msg))
+```
+
+The client reads the refusal in the log: `/delete is not taken remotely: only at the keyboard`. The gate judges the command that the console would run, so an alias or other spelling gets the same answer. Rules go by a command's name, not its aliases.
+
+- The console must be in [slash mode]({{< relref "menu" >}}). Text without a slash is given to `OnText`, and passes.
+- `Check` returns the command and its arguments too, also when it refuses them.
+- `Limit` is called for each line that would pass, and its error refuses the line. Use it to take only so many a minute.
+- A command that the console doesn't have is refused. Give `Unknown` a rule to change that.
 
 While a [question]({{< relref "commands#asking-before-doing-it" >}}) shows, `Run` still runs lines. A line can ask a question too, but none can answer one. To refuse lines meanwhile, check `con.Asking()` before you call `Run`.
 

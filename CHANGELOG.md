@@ -8,6 +8,10 @@ Added:
   prompt, so that a command can refuse it.
 - `Registry.Parse` returns the command that a line would run, and its
   arguments, without running it, for a program that judges a line first.
+- `remote.Gate` says which lines another process may run, by a rule for each
+  command. One without a rule is refused, and the gate judges a line as the
+  console will run it, whatever its spelling. It also builds for `js/wasm` and
+  TinyGo, which the rest of `remote` doesn't.
 - `Ctx.Ask` and `Model.Ask` ask a `Question` at the prompt, which one key
   answers: yes and no, or answers of your own. A key answers once the
   question's last row has been drawn and 400 ms have passed without a key. Esc

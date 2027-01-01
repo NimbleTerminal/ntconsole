@@ -229,7 +229,8 @@ func (r *Registry) Commands() []*Command {
 // [Registry.Dispatch] would run. line carries no slash prefix.
 //
 // A blank line gives a nil command and no error. An unknown command gives a nil
-// command and the error that Dispatch returns. Arguments that cannot be split, as
+// command, an Invocation with the unknown name in lower case, Raw and ArgLine, and
+// the error that Dispatch returns. Arguments that cannot be split, as
 // with an open quote, give the command, an Invocation with its Name, Raw and
 // ArgLine, and the error. Parse does not look at [Command.Disabled].
 func (r *Registry) Parse(line string) (*Command, Invocation, error) {
@@ -241,7 +242,7 @@ func (r *Registry) Parse(line string) (*Command, Invocation, error) {
 	argLine = strings.TrimSpace(argLine)
 	c, ok := r.Lookup(word)
 	if !ok {
-		return nil, Invocation{}, unknownCommand(word)
+		return nil, Invocation{Name: strings.ToLower(word), Raw: raw, ArgLine: argLine}, unknownCommand(word)
 	}
 	inv := Invocation{Name: c.Name, Raw: raw, ArgLine: argLine}
 	args, err := c.split(argLine)
