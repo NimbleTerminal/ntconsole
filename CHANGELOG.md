@@ -1,6 +1,6 @@
 # `ntconsole` CHANGELOG
 
-## v0.4.0 (unreleased)
+## v0.4.0 (2027-01-01)
 
 Added:
 
